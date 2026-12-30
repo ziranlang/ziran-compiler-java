@@ -2294,10 +2294,9 @@ static size_t next_mark(const Java *j, size_t pos, int selectors) {
       pos += 32 - pos % 32;
       continue;
     }
-    while (!(bits & 1)) {
-      bits >>= 1;
-      pos++;
-    }
+    /* The nonzero suffix starts at pos, so its trailing zeros count the
+     * bytes before the next marked character. */
+    pos += __builtin_ctz(bits);
     if (selectors || source->text[pos] != '.') {
       return pos;
     }
