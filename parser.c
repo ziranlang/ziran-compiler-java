@@ -382,33 +382,14 @@ static void wrap(Java *j, size_t start, const char *prefix, const char *suffix);
 
 #include "module_info.h"
 
-/* A named package describes its directory below the source root. */
+#include "../../shared/jvm/source_import.h"
+
 static char *source_import(Java *j, const char *name, size_t at) {
   Source *source = j->l.source;
-  const char *slash = strrchr(source->path, '/');
-  if (!slash || (j->package && !strchr(name, '.'))) {
+  char *file = jvm_java_path(source, j->package, name);
+  if (!file) {
     return NULL;
   }
-  size_t root = (size_t)(slash - source->path) + 1;
-  if (j->package) {
-    size_t length = strlen(j->package);
-    if (root < length + 2 || source->path[root - length - 2] != '/') {
-      return NULL;
-    }
-    root -= length + 1;
-    for (size_t i = 0; i < length; i++) {
-      if (source->path[root + i] != (j->package[i] == '.' ? '/' : j->package[i])) {
-        return NULL;
-      }
-    }
-  }
-  size_t n = strlen(name);
-  char *file = source_alloc(source->arena, root + n + sizeof(".java"));
-  memcpy(file, source->path, root);
-  for (size_t i = 0; i < n; i++) {
-    file[root + i] = name[i] == '.' ? '/' : name[i];
-  }
-  strcpy(file + root + n, ".java");
   HostFileInfo status;
   if (host_stat(file, 1, &status) || status.kind != HOST_FILE) {
     const char *external = module_source(j, name);
@@ -417,30 +398,7 @@ static char *source_import(Java *j, const char *name, size_t at) {
     }
     file = source_text(source->arena, external, strlen(external));
   }
-  Source candidate = {.path = file, .arena = source->arena};
-  candidate.text = frontend_read_source(j->frontend, file, &candidate.length);
-  Lexer header = {.source = &candidate};
-  lex_next(&header);
-  if (!strchr(name, '.')) {
-    if (token_is(&header, "package")) {
-      source_error(source, at, "Java: expected an unnamed package in %s", file);
-    }
-    return file;
-  }
-  if (!token_take(&header, "package")) {
-    source_error(source, at, "Java: %s has no package declaration", file);
-  }
-  for (const char *part = name, *dot; (dot = strchr(part, '.')); part = dot + 1) {
-    size_t length = (size_t)(dot - part);
-    if (header.token.kind != TOK_NAME || strlen(header.token.text) != length ||
-        strncmp(header.token.text, part, length)) {
-      source_error(source, at, "Java: package in %s does not match %s", file, name);
-    }
-    lex_next(&header);
-    if (!token_take(&header, strchr(dot + 1, '.') ? "." : ";")) {
-      source_error(source, at, "Java: package in %s does not match %s", file, name);
-    }
-  }
+  jvm_check_package(j->frontend, source, file, name, at);
   return file;
 }
 
