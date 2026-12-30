@@ -94,6 +94,7 @@ typedef struct {
   size_t length, capacity, consumed;
   const char *owner, *entry, *view, *result, *package;
   Name *members, *locals, *declared_types, *type_parameters;
+  Name *bound_types;
   Reference *references;
   JvmEnum *sdk_enums;
   Name *sdk_objects, *imports, *static_imports, *patterns, *qualified;
@@ -639,8 +640,47 @@ static const char *binding_table(Java *j, const char *path, const char *name, si
     }
     return target;
   }
+  int matched = 0;
   char qualified[512], entry[256];
   while (fscanf(file, "%511s %255s", qualified, entry) == 2) {
+    /* A binding may expose different slots for a field and a method, or
+     * for Java overloads whose parameter types share a runtime value. */
+    char *member = strchr(qualified, '#');
+    if (member) {
+      *member++ = 0;
+      size_t prefix = strlen(name);
+      if (!matched || strncmp(name, qualified, prefix) ||
+          (qualified[prefix] && qualified[prefix] != '.')) {
+        continue;
+      }
+      char *result = strchr(entry, ':');
+      if (!result || result == entry || !result[1] || !*member) {
+        fclose(file);
+        source_error(j->l.source, at, "Java: malformed member binding for %s", name);
+      }
+      *result++ = 0;
+      const char *simple = strrchr(qualified, '.');
+      simple = format(j, "%s", simple ? simple + 1 : qualified);
+      Name *owner = lookup(j->bound_types, simple);
+      if (!owner) {
+        declare(j, &j->bound_types, simple, format(j, "%s", qualified), 0);
+        owner = j->bound_types;
+      }
+      char *signature = strchr(member, '(');
+      if (signature) {
+        *signature++ = 0;
+        size_t length = strlen(signature);
+        if (!length || signature[length - 1] != ')') {
+          fclose(file);
+          source_error(j->l.source, at, "Java: invalid binding signature for %s", name);
+        }
+        signature[length - 1] = 0;
+      }
+      declare(j, &owner->members, format(j, "%s", member), format(j, "%s", result), 0);
+      owner->members->overload = format(j, "%s", entry);
+      owner->members->signature = signature ? format(j, "%s", signature) : NULL;
+      continue;
+    }
     if (strcmp(name, qualified)) {
       continue;
     }
@@ -648,6 +688,7 @@ static const char *binding_table(Java *j, const char *path, const char *name, si
       fclose(file);
       source_error(j->l.source, at, "Java: ambiguous import %s", name);
     }
+    matched = 1;
     size_t n = (size_t)(strrchr(path, '/') + 1 - path);
     target = format(j, "%s%s", source_text(j->l.source->arena, path, n), entry);
   }
@@ -2167,7 +2208,26 @@ static Name *resolve_arity(Java *j, Name *method, int count) {
   return NULL;
 }
 
-static const char *overloaded_call(Java *j, Name *method) {
+static Name *bound_type(Java *j, const char *kind) {
+  if (!j->bound_types) {
+    return NULL;
+  }
+  const char *args = strchr(kind, '<');
+  return lookup(j->bound_types,
+                args ? source_text(j->l.source->arena, kind, args - kind) : kind);
+}
+
+static Name *bound_member(Name *owner, const char *name, int call) {
+  for (Name *m = owner ? lookup(owner->members, name) : NULL; m;
+       m = lookup(m->next, name)) {
+    if ((m->signature != NULL) == call) {
+      return m;
+    }
+  }
+  return NULL;
+}
+
+static const char *member_call(Java *j, Name *method, int imported) {
   size_t start = j->length;
   Name *typed = method;
   while (typed && typed->by_arity) {
@@ -2195,6 +2255,20 @@ static const char *overloaded_call(Java *j, Name *method) {
     } while (take(j, ","));
   }
   expect(j, ")");
+  if (imported) {
+    Name *slot = NULL;
+    for (Name *m = method; m; m = lookup(m->next, method->name)) {
+      if (m->signature && !strcmp(m->signature, types ? types : "")) {
+        slot = m;
+        break;
+      }
+      if (m->signature && !strcmp(m->signature, "*")) {
+        slot = m;
+      }
+    }
+    wrap(j, start, slot ? slot->overload : method->name, ")");
+    return slot ? slot->type : "";
+  }
   Name *resolved = resolve_arity(j, method, count);
   if (!resolved->by_arity) {
     resolved = resolve_method(j, method, types, count);
@@ -3471,7 +3545,7 @@ static const char *operand(Java *j, int *bounded) {
     }
     const char *name = identifier(j);
     if (n && n->overload) {
-      kind = overloaded_call(j, n);
+      kind = member_call(j, n, 0);
     } else {
       Name *owner = !n ? lookup(j->declared_types, name) : NULL;
       type_qualifier = owner && token_is(&j->l, ".");
@@ -3991,6 +4065,17 @@ static const char *operand(Java *j, int *bounded) {
         kind = "CharSequence";
         continue;
       }
+      Name *slot = bound_member(bound_type(j, kind), name, token_is(&j->l, "("));
+      if (slot) {
+        write_word(j, ".");
+        if (slot->signature) {
+          kind = member_call(j, slot, 1);
+        } else {
+          write_word(j, slot->overload);
+          kind = slot->type;
+        }
+        continue;
+      }
       Name *owner = reified_declaration(j, kind);
       if (j->descriptor && j->descriptor->synth_painter && !strcmp(kind, "super")) {
         owner = lookup(j->declared_types, j->descriptor->base);
@@ -4006,7 +4091,7 @@ static const char *operand(Java *j, int *bounded) {
                                                             : "";
       write_word(j, ".");
       if (field && field->overload) {
-        kind = overloaded_call(j, field);
+        kind = member_call(j, field, 0);
       } else {
         write_word(j,
                    field && field->base && !token_is(&j->l, "(") ? field->base : name);
@@ -4403,15 +4488,18 @@ static void expression(Java *j, const char *target) {
   size_t start = j->length;
   const char *from = operation(j, 2);
   if (target && !strcmp(target, "var") &&
-      (!strcmp(from, "$Lanes") || !strcmp(from, "double[]") ||
-       !strcmp(from, "double") || !strcmp(from, "float") || builder_type(j, from) ||
-       !strcmp(from, "java.util.HexFormat") || swing_type(j, from) ||
-       !strcmp(from, "String") || future_type(from) || stream_type(from) ||
-       xml_transform_type(from) || logging_type(from) || naming_type(from) ||
-       midi_type(from) || image_stream_type(from) || image_param_type(from) ||
-       serial_type(from) || locale_type(from) || scan_type(from) ||
-       text_format_type(from) || throwable_type(from) || util_error_arity(from) >= 0 ||
-       pipeline_kind(from) || (j->maps && collection_type(from))) &&
+      (bound_type(j, from) || !strcmp(from, "char") || !strcmp(from, "byte") ||
+       !strcmp(from, "short") || !strcmp(from, "char[]") || !strcmp(from, "byte[]") ||
+       !strcmp(from, "short[]") || !strcmp(from, "$Lanes") ||
+       !strcmp(from, "double[]") || !strcmp(from, "double") || !strcmp(from, "float") ||
+       builder_type(j, from) || !strcmp(from, "java.util.HexFormat") ||
+       swing_type(j, from) || !strcmp(from, "String") || future_type(from) ||
+       stream_type(from) || xml_transform_type(from) || logging_type(from) ||
+       naming_type(from) || midi_type(from) || image_stream_type(from) ||
+       image_param_type(from) || serial_type(from) || locale_type(from) ||
+       scan_type(from) || text_format_type(from) || throwable_type(from) ||
+       util_error_arity(from) >= 0 || pipeline_kind(from) ||
+       (j->maps && collection_type(from))) &&
       j->locals) {
     j->locals->type = from;
   }

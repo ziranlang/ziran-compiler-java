@@ -131,8 +131,11 @@ static const char *binary_name(Java *j, const char *name) {
   if (descriptor && descriptor->type) {
     return descriptor->type;
   }
-  if (!descriptor && (!strcmp(name, "String") || !strcmp(name, "Integer") ||
-                      !strcmp(name, "Object"))) {
+  if (!descriptor &&
+      (!strcmp(name, "String") || !strcmp(name, "Integer") || !strcmp(name, "Object") ||
+       !strcmp(name, "Float") || !strcmp(name, "Double") || !strcmp(name, "Long") ||
+       !strcmp(name, "Byte") || !strcmp(name, "Short") || !strcmp(name, "Boolean") ||
+       !strcmp(name, "Character") || !strcmp(name, "Void"))) {
     return format(j, "java.lang.%s", name);
   }
   return j->package ? format(j, "%s.%s", j->package, name) : name;

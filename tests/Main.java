@@ -30,6 +30,8 @@ public class Main {
     public static void main(String[] args) {
         // Class literals use generic maps in the generated descriptor helpers.
         System.out.println(String.class.getName());
+        System.out.println(Float.class.getName());
+        System.out.println(Short[].class.getName());
         Map map = new Map();
         Array array = new Array();
         Object object = array;
@@ -48,10 +50,12 @@ public class Main {
         System.out.println(right.value.value);
         System.out.println(32 >> 2);
         System.out.println(32 >>> 1);
+        // clang-format off
         String label = """
                 arrow
                 """;
-        int code = 0_12;
+            // clang-format on
+            int code = 0_12;
         System.out.println(switch (code) {
             case 10 -> label;
             default -> "wrong code";

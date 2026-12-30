@@ -60,3 +60,12 @@ Temporary source and object staging lives outside source and is removed after
 use. `--committed` selects this repository's HEAD and its committed SDK lock;
 normal builds select working compiler sources. No dependency is fetched and no
 remote or repository is created.
+
+## Imported member names
+
+An imported type in `java.bindings` may also map members to typed adapter slots.
+Use `package.Type#field storage:Result`, `package.Type#call(byte[]) bytes:Result`
+or `package.Type#call(*) call:Result`. Write simple source type names with no
+spaces. Field access is independent of calls. An exact argument list takes
+precedence over `(*)`. Unmapped members retain their original spelling.
+The result type allows chained calls and inferred locals to use further mappings.
