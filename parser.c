@@ -84,7 +84,7 @@ typedef struct {
   Lexer l;
   Frontend *frontend;
   Source *normalized;
-  const uint32_t *body_marks;
+  const uint32_t *source_marks;
   Token last;
   char *buffer;
   size_t length, capacity, consumed;
@@ -2255,6 +2255,29 @@ static const char *type_test(Java *j, const char *name) {
   const char *base = source_text(j->l.source->arena, name, strcspn(name, "<"));
   return format(j, "typeof value === 'object' && value !== null && %s in value",
                 class_marker(j, base, 0));
+}
+
+/* The GPU marks lexical boundaries for both independent scans. A dot
+ * matters only for selector lookahead. The lexer owns whole literals and
+ * comments, including any marks inside them. */
+static size_t next_mark(const Java *j, size_t pos, int selectors) {
+  const Source *source = j->l.source;
+  while (pos < source->length) {
+    uint32_t bits = j->source_marks[pos / 32] >> (pos % 32);
+    if (!bits) {
+      pos += 32 - pos % 32;
+      continue;
+    }
+    while (!(bits & 1)) {
+      bits >>= 1;
+      pos++;
+    }
+    if (selectors || source->text[pos] != '.') {
+      return pos;
+    }
+    pos++;
+  }
+  return source->length;
 }
 
 #include "class_objects.h"
@@ -4951,25 +4974,13 @@ static Name *functional_parameters(Java scan) {
   return head;
 }
 
-/* Only the declaration pass jumps. Let the lexer consume each possible
- * comment, escape or literal in full before consulting the next mask. The
+/* In the declaration pass, skip ordinary body tokens. Let the lexer consume each
+ * possible comment, escape or literal in full before consulting the next mask. The
  * ordinary parse still reads and checks every token in the body. */
 static void body_token(Java *j) {
   Lexer *l = &j->l;
-  if (j->body_marks && !j->normalized) {
-    size_t pos = l->at;
-    while (pos < l->source->length) {
-      uint32_t bits = j->body_marks[pos / 32] >> (pos % 32);
-      if (bits) {
-        while (!(bits & 1)) {
-          bits >>= 1;
-          pos++;
-        }
-        break;
-      }
-      pos += 32 - pos % 32;
-    }
-    l->at = pos < l->source->length ? pos : l->source->length;
+  if (j->source_marks && !j->normalized) {
+    l->at = next_mark(j, l->at, 0);
   }
   next(j);
 }
@@ -5811,8 +5822,8 @@ static Node *java_parse(Frontend *frontend, Source *source, const char **files,
   if (frontend->mark_source && translated->length >= (1u << 20)) {
     size_t words = (translated->length - 1) / 32 + 1;
     uint32_t *marks = source_alloc(translated->arena, words * sizeof *marks);
-    frontend->mark_source(translated->text, translated->length, "{}\"'/\\`", marks);
-    j.body_marks = marks;
+    frontend->mark_source(translated->text, translated->length, ".{}\"'/\\`", marks);
+    j.source_marks = marks;
   }
   next(&j);
   Lexer tokens = j.l;

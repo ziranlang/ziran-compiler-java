@@ -303,6 +303,7 @@ static void inspect_selectors(Java *j) {
   }
   Lexer scan = j->l;
   int selector = 0;
+  size_t through = 0;
   while (scan.token.kind != TOK_END) {
     if (selector && (token_is(&scan, "getClass") || token_is(&scan, "forName") ||
                      token_is(&scan, "class"))) {
@@ -318,6 +319,18 @@ static void inspect_selectors(Java *j) {
       j->redirect = 1;
     }
     selector = token_is(&scan, ".");
+    if (j->source_marks && !selector && scan.at >= through) {
+      size_t at = next_mark(j, scan.at, 1);
+      if (at < scan.source->length && text[at] == '.') {
+        /* A decimal point may belong to a number. Resume at a whitespace
+         * boundary before it, then lex normally through the dot. */
+        through = at + 1;
+        while (at > scan.at && !strchr(" \t\r\n", text[at - 1])) {
+          at--;
+        }
+      }
+      scan.at = at;
+    }
     lex_next(&scan);
   }
 }
