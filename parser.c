@@ -84,8 +84,6 @@ typedef struct {
   Lexer l;
   Frontend *frontend;
   Source *normalized;
-  SourcePosition *positions;
-  size_t remaining;
   Token last;
   char *buffer;
   size_t length, capacity, consumed;
@@ -187,16 +185,21 @@ static void append(Java *j, const char *text, size_t n) {
     }
     SourcePosition *prev = arena->positions;
     if (!prev || prev->generated != j->normalized || prev->origin != origin) {
-      /* Keep positions contiguous. Individually aligned arena allocations
-       * waste eight bytes per token on x86-64 and scatter the reverse walk. */
-      if (!j->remaining) {
-        j->remaining = j->positions ? 256 : 16;
-        j->positions = source_alloc(arena, j->remaining * sizeof *j->positions);
+      if (prev && prev->generated == j->normalized && prev->original == j->original &&
+          (!prev->earlier || prev->earlier->count < SOURCE_EARLIER_POINTS)) {
+        if (!prev->earlier) {
+          prev->earlier = source_alloc(arena, sizeof *prev->earlier);
+        }
+        SourcePoints *block = prev->earlier;
+        block->points[block->count++] = (SourcePoint){prev->offset, prev->origin};
+        prev->offset = j->length;
+        prev->origin = origin;
+      } else {
+        SourcePosition *position = source_alloc(arena, sizeof *position);
+        *position =
+            (SourcePosition){prev, j->normalized, j->original, j->length, origin, NULL};
+        arena->positions = position;
       }
-      SourcePosition *position = j->positions++;
-      j->remaining--;
-      *position = (SourcePosition){prev, j->normalized, j->original, j->length, origin};
-      arena->positions = position;
     }
   }
   if (n >= SIZE_MAX - j->length) {
@@ -1925,6 +1928,11 @@ static void wrap(Java *j, size_t start, const char *prefix, const char *suffix) 
   for (SourcePosition *p = normalized ? normalized->arena->positions : NULL;
        p && p->generated == normalized && p->offset >= start; p = p->previous) {
     p->offset += n;
+    SourcePoints *block = p->earlier;
+    for (size_t i = block ? block->count : 0; i && block->points[i - 1].offset >= start;
+         i--) {
+      block->points[i - 1].offset += n;
+    }
   }
   write_word(j, suffix);
 }
