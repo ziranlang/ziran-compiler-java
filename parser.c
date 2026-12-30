@@ -2280,11 +2280,14 @@ static const char *type_test(Java *j, const char *name) {
 
 static const char java_marks[] = ".{}\"'/\\`";
 
-/* The GPU marks lexical boundaries for both independent scans. A dot
+/* Both scans use the same lexical boundaries on CPU and GPU. A dot
  * matters only for selector lookahead. The lexer owns whole literals and
  * comments, including any marks inside them. */
 static size_t next_mark(const Java *j, size_t pos, int selectors) {
   const Source *source = j->l.source;
+  if (!j->source_marks) {
+    return pos + strcspn(source->text + pos, selectors ? java_marks : java_marks + 1);
+  }
   while (pos < source->length) {
     uint32_t bits = j->source_marks[pos / 32] >> (pos % 32);
     if (!bits) {
@@ -5003,12 +5006,7 @@ static Name *functional_parameters(Java scan) {
 static void body_token(Java *j) {
   Lexer *l = &j->l;
   if (!j->normalized) {
-    if (j->source_marks) {
-      l->at = next_mark(j, l->at, 0);
-    } else {
-      /* Skip the selector dot in the same set used by the GPU. */
-      l->at += strcspn(l->source->text + l->at, java_marks + 1);
-    }
+    l->at = next_mark(j, l->at, 0);
   }
   next(j);
 }

@@ -319,7 +319,7 @@ static void inspect_selectors(Java *j) {
       j->redirect = 1;
     }
     selector = token_is(&scan, ".");
-    if (j->source_marks && !selector && scan.at >= through) {
+    if (!selector && scan.at >= through) {
       size_t at = next_mark(j, scan.at, 1);
       if (at < scan.source->length && text[at] == '.') {
         /* A decimal point may belong to a number. Resume at a whitespace
