@@ -43,9 +43,10 @@ coverage or language-neutral execution.
 consumer and independent specification validator. The Java fixture checks class
 calls, float rounding, saturating casts with one evaluation, NaN conversion,
 integer multiplication and lexical `Math` shadowing against JDK21. It validates
-and executes the saved image, checking the emitted numeric body names. Existing
-TypeScript, Lua compiler bridge, Object and Math checks also run. Results and
-final artifacts are recorded in the compiler's root `build/`.
+and executes the saved image, checking the emitted numeric body names. Only the
+Java fixture runs. Results and final artifacts are recorded in the compiler's
+root `build/`. Run `npm run check -- --frontend java` at the SDK root to include
+the portable compiler comparison.
 
 To check the actual SDK command driver separately:
 
