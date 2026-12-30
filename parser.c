@@ -84,6 +84,8 @@ typedef struct {
   Lexer l;
   Frontend *frontend;
   Source *normalized;
+  SourcePosition *positions;
+  size_t remaining;
   Token last;
   char *buffer;
   size_t length, capacity, consumed;
@@ -185,7 +187,14 @@ static void append(Java *j, const char *text, size_t n) {
     }
     SourcePosition *prev = arena->positions;
     if (!prev || prev->generated != j->normalized || prev->origin != origin) {
-      SourcePosition *position = source_alloc(arena, sizeof *position);
+      /* Keep positions contiguous. Individually aligned arena allocations
+       * waste eight bytes per token on x86-64 and scatter the reverse walk. */
+      if (!j->remaining) {
+        j->remaining = j->positions ? 256 : 16;
+        j->positions = source_alloc(arena, j->remaining * sizeof *j->positions);
+      }
+      SourcePosition *position = j->positions++;
+      j->remaining--;
       *position = (SourcePosition){prev, j->normalized, j->original, j->length, origin};
       arena->positions = position;
     }
@@ -842,6 +851,13 @@ static void qualified_imports(Java *j) {
     declare(j, &j->declared_types, "SegmentFinder", segment_finder, 0);
     j->declared_types->members = members;
     segment_nested_type(j, &j->declared_types->nested);
+  }
+  /* Unicode translation has already run. No qualified SDK name can
+   * begin without one of the spellings accepted by sdk_package. */
+  const char *text = j->l.source->text + j->l.token.start;
+  if (!strstr(text, "android") && !strstr(text, "java") && !strstr(text, "org") &&
+      !strchr(text, '\\')) {
+    return;
   }
   Lexer scan = j->l;
   while (scan.token.kind != TOK_END) {

@@ -288,6 +288,19 @@ static void inspect_class_load(Java *j, Lexer scan) {
 
 /* Ordinary programs that never inspect classes need no per-instance tag. */
 static void inspect_selectors(Java *j) {
+  /* Only a selector can trigger this scan. Check translated text first,
+   * including comments between a dot and a class literal. A possible match
+   * still goes through the lexer so strings and comments remain inert. */
+  const char *text = j->l.source->text;
+  if (!strstr(text, "getClass") && !strstr(text, "forName") &&
+      !strstr(text, "loadClass") && !strstr(text, "gc") &&
+      !strstr(text, "runFinalization") && !strstr(text, "setOut") &&
+      !strchr(text, '\\')) {
+    const char *dot = strchr(text, '.');
+    if (!dot || !strstr(dot, "class")) {
+      return;
+    }
+  }
   Lexer scan = j->l;
   int selector = 0;
   while (scan.token.kind != TOK_END) {
