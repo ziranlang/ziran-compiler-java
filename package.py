@@ -15,7 +15,7 @@ GUEST_SOURCES = ("numeric.c",)
 EXPORTS = ("java_language",)
 # Java expressions reuse the TypeScript package's lexer and precedence parser.
 REQUIRES = ("typescript",)
-PORTABLE_REQUIRES = REQUIRES + ("c99",)
+PORTABLE_REQUIRES = REQUIRES
 RECORD_PROVIDERS = (
     COMPILER / "shared/jvm/library_records.py",
     ROOT / "library_records.py",
