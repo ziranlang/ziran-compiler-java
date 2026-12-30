@@ -98,6 +98,8 @@ static const char catch_support[] =
 
 /* Use the runtime error stack while preserving Java’s nullable message. */
 static const char throwable_support[] =
+    "type $JavaException = $JavaThrowable; "
+    "type $JavaRuntimeException = $JavaThrowable; "
     "class $JavaThrowable extends Error { "
     "  typeName: string; cause: $JavaThrowable | null; "
     "  suppressedErrors:any[]=[]; causeInitialized:boolean; "

@@ -1459,7 +1459,9 @@ static const char *mapped_type(Java *j, const char *base) {
   if ((!strcmp(base, "Exception") || !strcmp(base, "RuntimeException")) &&
       !lookup(j->declared_types, base)) {
     j->throwables = 1;
-    return "$JavaThrowable";
+    /* The two classes share storage, but generic throws clauses must still
+     * distinguish checked exceptions when substituting a lambda target. */
+    return !strcmp(base, "Exception") ? "$JavaException" : "$JavaRuntimeException";
   }
   if (!strcmp(base, "Thread") && !lookup(j->declared_types, base)) {
     j->threads = 1;
@@ -3904,6 +3906,12 @@ static const char *substitute(Java *j, Name *descriptor, const char *target,
   }
   const char *actual =
       source_text(j->l.source->arena, open + 1, strcspn(open + 1, ">"));
+  if (!strcmp(actual, "$JavaException")) {
+    return "Exception";
+  }
+  if (!strcmp(actual, "$JavaRuntimeException")) {
+    return "RuntimeException";
+  }
   return !strcmp(actual, "string")   ? "String"
          : !strcmp(actual, "Number") ? "Integer"
                                      : actual;
