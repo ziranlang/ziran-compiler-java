@@ -6076,4 +6076,11 @@ static Node *java_parse(Frontend *frontend, Source *source, const char **files,
   return root;
 }
 
-const Language java_language = {.parse = java_parse};
+static const char *const java_libraries[] = {"javascript/regexp", NULL};
+
+const Language java_language = {.parse = java_parse,
+                                .libraries = java_libraries,
+                                .trace_source = 1,
+                                .replace_binary_classes = 1,
+                                .nonnull_primitives = 1,
+                                .nan_unit_power = 1};
