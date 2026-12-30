@@ -16,6 +16,8 @@ EXPORTS = ("java_language",)
 # Java expressions reuse the TypeScript package's lexer and precedence parser.
 REQUIRES = ("typescript",)
 PORTABLE_REQUIRES = REQUIRES
+USES_TREE = True
+USES_JVM = True
 RECORD_PROVIDERS = (
     COMPILER / "shared/jvm/library_records.py",
     ROOT / "library_records.py",
