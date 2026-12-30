@@ -2220,7 +2220,7 @@ static Name *reified_declaration(Java *j, const char *name) {
 
 static const char *class_marker(Java *j, const char *name, int declaration);
 
-static const char *type_test(Java *j, const char *name) {
+static const char *android_type_test(Java *j, const char *name) {
   Name *binding = lookup(j->declared_types, name);
   const char *owner = binding ? binding->type : name;
   const StyleSpan *style = style_span(j, name);
@@ -2257,6 +2257,14 @@ static const char *type_test(Java *j, const char *name) {
   if (sparse) {
     j->sparse |= sparse->flag;
     return format(j, "value instanceof %s", sparse->type);
+  }
+  return NULL;
+}
+
+static const char *type_test(Java *j, const char *name) {
+  const char *android = android_type_test(j, name);
+  if (android) {
+    return android;
   }
   if (!strcmp(name, "String")) {
     return "typeof value === 'string'";
@@ -5922,18 +5930,10 @@ static Node *java_parse(Frontend *frontend, Source *source, const char **files,
     write_word(
         &j, format(&j, "export function zx_view() { return %s.zx_view(); }", j.view));
   }
-  /* A tag can be used solely as a getSpans filter. Register it before
-   * emitting numeric and formatting helpers needed by the span class. */
+  /* Class.isInstance needs the Android implementation even when a class
+   * literal is the only use. Register its dependencies before emitting helpers. */
   for (Name *literal = j.literals; literal; literal = literal->next) {
-    Name *binding = lookup(j.declared_types, literal->name);
-    int speech = speech_kind(binding ? binding->type : literal->name);
-    if (speech) {
-      speech_type(&j, speech);
-    }
-    const StyleSpan *style = style_span(&j, literal->name);
-    if (style) {
-      style_type(&j, style);
-    }
+    android_type_test(&j, literal->name);
   }
   package_imports(&j);
   archive_prepare(&j);
