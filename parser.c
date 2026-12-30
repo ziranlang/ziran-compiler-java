@@ -5607,9 +5607,9 @@ static void class_declaration(Java *j, Name *nested, int local, const char *anon
 }
 
 /* The normal parser validates the entry signature first. Only a class with
- * no other members, inheritance or initialization and a single literal call
+ * no other members, inheritance or initialization and only literal calls
  * can discard both the class and the unobserved argument array. */
-static Node *print_entry(Source *source, Lexer tokens) {
+static Node *print_entry(Java *j, Lexer tokens) {
   token_take(&tokens, "public");
   token_take(&tokens, "final");
   if (!token_take(&tokens, "class") || tokens.token.kind != TOK_NAME ||
@@ -5632,25 +5632,32 @@ static Node *print_entry(Source *source, Lexer tokens) {
   if (!token_take(&tokens, ")") || !token_take(&tokens, "{")) {
     return NULL;
   }
-  size_t at = tokens.token.start;
-  if (!token_take(&tokens, "System") || !token_take(&tokens, ".") ||
-      !token_take(&tokens, "out") || !token_take(&tokens, ".") ||
-      !token_take(&tokens, "println") || !token_take(&tokens, "(")) {
-    return NULL;
+  PrintProgram program = {0};
+  while (token_is(&tokens, "System")) {
+    size_t at = tokens.token.start;
+    lex_next(&tokens);
+    if (!token_take(&tokens, ".") || !token_take(&tokens, "out") ||
+        !token_take(&tokens, ".") || !token_take(&tokens, "println") ||
+        !token_take(&tokens, "(")) {
+      return NULL;
+    }
+    Token literal = tokens.token;
+    const char *spelling = tokens.source->text + literal.start;
+    if (literal.kind != TOK_STRING || *spelling != '"' ||
+        (literal.end - literal.start >= 6 && !memcmp(spelling, "\"\"\"", 3))) {
+      return NULL;
+    }
+    lex_next(&tokens);
+    if (!token_take(&tokens, ")") || !token_take(&tokens, ";")) {
+      return NULL;
+    }
+    source_append_print(&program, j->original, j->offsets ? j->offsets[at] : at,
+                        literal.text, literal.text_length);
   }
-  Token literal = tokens.token;
-  const char *spelling = tokens.source->text + literal.start;
-  if (literal.kind != TOK_STRING || *spelling != '"' ||
-      (literal.end - literal.start >= 6 && !memcmp(spelling, "\"\"\"", 3))) {
-    return NULL;
-  }
-  lex_next(&tokens);
-  if (!token_take(&tokens, ")") || !token_take(&tokens, ";") ||
-      !token_take(&tokens, "}") || !token_take(&tokens, "}") ||
-      tokens.token.kind != TOK_END) {
-    return NULL;
-  }
-  return source_print_line(source, at, literal.text, literal.text_length);
+  return token_take(&tokens, "}") && token_take(&tokens, "}") &&
+                 tokens.token.kind == TOK_END
+             ? program.root
+             : NULL;
 }
 
 static Node *java_parse(Frontend *frontend, Source *source, const char **files,
@@ -5690,6 +5697,12 @@ static Node *java_parse(Frontend *frontend, Source *source, const char **files,
       continue;
     }
     class_declaration(&j, NULL, 0, NULL, 0);
+  }
+  if (j.entry && !j.redirect && !frontend->modules->next) {
+    Node *program = print_entry(&j, tokens);
+    if (program) {
+      return program;
+    }
   }
   if (j.entry) {
     write_word(&j, "export function main() {");
@@ -6098,12 +6111,6 @@ static Node *java_parse(Frontend *frontend, Source *source, const char **files,
   *normalized = (Source){source->path, j.buffer, j.length, source->arena};
   Node *root = source_parse(normalized, 0);
   java_assignments(root);
-  if (j.entry && !j.redirect && !frontend->modules->next) {
-    Node *line = print_entry(source, tokens);
-    if (line) {
-      return line;
-    }
-  }
   return root;
 }
 

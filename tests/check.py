@@ -14,9 +14,17 @@ def verify(compiler, runner, validator, package, output, env):
     fixture = package / "tests/Main.java"
     with tempfile.TemporaryDirectory(prefix="java-jdk-", dir=output) as temporary:
         subprocess.run(["javac", "--release", "21", "-d", temporary,
-                        "-sourcepath", str(fixture.parent), str(fixture)],
+                        "-sourcepath", fixture.parent, fixture, fixture.with_name("Lines.java")],
                        check=True)
         expected = subprocess.check_output(["java", "-cp", temporary, "Main"], text=True)
+        lines = subprocess.check_output(["java", "-cp", temporary, "Lines"])
+    literal = output / "java-lines.zx"
+    subprocess.run([compiler, "encode", fixture.with_name("Lines.java"), "-o", literal],
+                   env=env, check=True)
+    subprocess.run([validator, literal], check=True)
+    actual = subprocess.check_output([runner, literal], env=env)
+    if actual != lines or literal.stat().st_size >= 1024:
+        raise AssertionError((actual, lines, literal.stat().st_size))
     image = output / "java-frontend.zx"
     subprocess.run([str(compiler), "encode", str(fixture), "-o", str(image)],
                    env=env, check=True)
