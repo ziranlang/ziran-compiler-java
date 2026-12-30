@@ -37,7 +37,7 @@ static JavaModule *read_module(Java *j, const char *root) {
   Source *source = source_alloc(j->original->arena, sizeof *source);
   *source = (Source){.path = path, .arena = j->original->arena};
   source->text = frontend_read_source(j->frontend, path, &source->length);
-  Java unit = {.l = {.source = source, .java_literals = 1}, .original = source};
+  Java unit = {.l = {.source = source, .rules = &java_lexer_rules}, .original = source};
   Java *d = &unit;
   next(d);
   JavaModule *m = source_alloc(source->arena, sizeof *m);

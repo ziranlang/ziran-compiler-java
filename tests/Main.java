@@ -48,6 +48,14 @@ public class Main {
         System.out.println(right.value.value);
         System.out.println(32 >> 2);
         System.out.println(32 >>> 1);
+        String label = """
+                arrow
+                """;
+        int code = 0_12;
+        System.out.println(switch (code) {
+            case 10 -> label;
+            default -> "wrong code";
+        });
         int Map = 4;
         System.out.println(Map);
         int saturated = (int) next();

@@ -11,6 +11,37 @@
 #include <sys/stat.h>
 #include "assignment.h"
 
+static int java_symbol(Source *source, Token *token) {
+  const char *p = source->text;
+  size_t i = token->start, n = source->length;
+  if (i + 1 < n && p[i] == '-' && p[i + 1] == '>') {
+    token->kind = TOK_OPERATOR;
+    token->text = "->";
+    token->text_length = 2;
+    token->end = i + 2;
+    return 1;
+  }
+  if (i + 2 >= n || memcmp(p + i, "\"\"\"", 3)) {
+    return 0;
+  }
+  size_t start = i + 3;
+  i = start;
+  while (i + 2 < n && memcmp(p + i, "\"\"\"", 3)) {
+    i += p[i] == '\\' ? 2 : 1;
+  }
+  if (i + 2 >= n) {
+    source_error(source, start, "unterminated Java text block");
+  }
+  token->kind = TOK_STRING;
+  token->text_length = i - start;
+  token->text = source_text(source->arena, p + start, token->text_length);
+  token->end = i + 3;
+  return 1;
+}
+
+static const LexerRules java_lexer_rules = {.symbol = java_symbol,
+                                            .allow_leading_zero = 1};
+
 typedef struct JavaModule JavaModule;
 
 typedef struct Deferred {
@@ -825,7 +856,7 @@ static void path(Java *j, int imported) {
         }
         Source unit = {.path = file, .arena = j->l.source->arena};
         unit.text = frontend_read_source(j->frontend, file, &unit.length);
-        Lexer l = {.source = &unit, .java_literals = 1};
+        Lexer l = {.source = &unit, .rules = &java_lexer_rules};
         int depth = 0;
         lex_next(&l);
         while (l.token.kind != TOK_END) {
@@ -5626,7 +5657,7 @@ static Node *java_parse(Frontend *frontend, Source *source, const char **files,
                         size_t count, int entry) {
   (void)files, (void)count, (void)entry;
   Source *normalized = source_alloc(source->arena, sizeof *normalized);
-  Java j = {.l = {.source = source, .java_literals = 1},
+  Java j = {.l = {.source = source, .rules = &java_lexer_rules},
             .frontend = frontend,
             .original = source,
             .normalized = normalized};

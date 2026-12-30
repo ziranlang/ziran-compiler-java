@@ -153,7 +153,7 @@ static int epoch_only(Java *j) {
       "adjustInto",  "atOffset", "atZone", "get",   "getLong",
       "isSupported", "minus",    "plus",   "query", "range",
       "truncatedTo", "until",    "with"};
-  Lexer scan = {.source = j->l.source, .java_literals = 1};
+  Lexer scan = {.source = j->l.source, .rules = &java_lexer_rules};
   lex_next(&scan);
   while (scan.token.kind != TOK_END) {
     if (token_take(&scan, ".") || token_take(&scan, ":")) {
