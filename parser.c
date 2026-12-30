@@ -77,6 +77,10 @@ typedef struct Reference {
   int runtime;
 } Reference;
 
+typedef struct {
+  size_t start, end, original_end;
+} UnicodeEscape;
+
 /* Epoch-only Instant consumers need no civil-time enums or zone tables. */
 enum { JAVA_EPOCH_INSTANT = 128 };
 
@@ -151,7 +155,8 @@ typedef struct {
   JavaModule *module, *modules;
   const char *lambda_throws;
   Source *original;
-  size_t *offsets;
+  UnicodeEscape *escapes;
+  size_t escape_count;
   unsigned numeric;
   unsigned serial;
   unsigned depth;
@@ -177,13 +182,29 @@ static const char *format(Java *j, const char *pattern, ...) {
   return result;
 }
 
+/* Between escapes the two byte offsets differ by a constant. Every byte
+ * of a translated code point maps to the original backslash. */
+static size_t original_offset(const Java *j, size_t pos) {
+  size_t lo = 0, hi = j->escape_count;
+  while (lo < hi) {
+    size_t mid = lo + (hi - lo) / 2;
+    if (j->escapes[mid].end <= pos) {
+      lo = mid + 1;
+    } else {
+      hi = mid;
+    }
+  }
+  if (lo < j->escape_count && j->escapes[lo].start < pos) {
+    pos = j->escapes[lo].start;
+  }
+  return lo ? j->escapes[lo - 1].original_end + (pos - j->escapes[lo - 1].end) : pos;
+}
+
 static void append(Java *j, const char *text, size_t n) {
   if (j->normalized && n && *text != ' ' && *text != '\n') {
     Arena *arena = j->original->arena;
     size_t origin = text == j->last.text ? j->last.start : j->l.token.start;
-    if (j->offsets) {
-      origin = j->offsets[origin];
-    }
+    origin = original_offset(j, origin);
     SourcePosition *prev = arena->positions;
     if (!prev || prev->generated != j->normalized || prev->origin != origin) {
       if (prev && prev->generated == j->normalized && prev->original == j->original &&
@@ -2256,6 +2277,8 @@ static const char *type_test(Java *j, const char *name) {
   return format(j, "typeof value === 'object' && value !== null && %s in value",
                 class_marker(j, base, 0));
 }
+
+static const char java_marks[] = ".{}\"'/\\`";
 
 /* The GPU marks lexical boundaries for both independent scans. A dot
  * matters only for selector lookahead. The lexer owns whole literals and
@@ -4979,8 +5002,13 @@ static Name *functional_parameters(Java scan) {
  * ordinary parse still reads and checks every token in the body. */
 static void body_token(Java *j) {
   Lexer *l = &j->l;
-  if (j->source_marks && !j->normalized) {
-    l->at = next_mark(j, l->at, 0);
+  if (!j->normalized) {
+    if (j->source_marks) {
+      l->at = next_mark(j, l->at, 0);
+    } else {
+      /* Skip the selector dot in the same set used by the GPU. */
+      l->at += strcspn(l->source->text + l->at, java_marks + 1);
+    }
   }
   next(j);
 }
@@ -5414,13 +5442,41 @@ static void unicode_input(Java *j) {
   }
   size_t size = original->length;
   char *bytes = source_alloc(original->arena, size + 1);
-  size_t *offsets = source_alloc(original->arena, (size + 1) * sizeof *offsets);
+  /* Count candidates before translation. Ineligible backslashes can only
+   * overestimate the count. Each actual escape consumes at least six bytes. */
+  size_t candidates = 0;
+  for (size_t i = 0; i + 1 < size;) {
+    const char *slash = memchr(text + i, '\\', size - i - 1);
+    if (!slash) {
+      break;
+    }
+    candidates += slash[1] == 'u';
+    i = (size_t)(slash - text) + 1;
+  }
+  if (candidates > size / 6) {
+    candidates = size / 6;
+  }
+  if (candidates > SIZE_MAX / sizeof *j->escapes) {
+    zx_error("Java source too large");
+  }
+  j->escapes = source_alloc(original->arena, candidates * sizeof *j->escapes);
   size_t n = 0, slashes = 0;
   int escaped = 0;
   for (size_t i = 0; i < size;) {
-    size_t at = i;
-    unsigned c = (unsigned char)text[i++];
-    if (c == '\\' && i < size && text[i] == 'u' && (escaped || !(slashes % 2))) {
+    if (text[i] != '\\') {
+      const char *slash = memchr(text + i, '\\', size - i);
+      size_t end = slash ? (size_t)(slash - text) : size;
+      memcpy(bytes + n, text + i, end - i);
+      n += end - i;
+      i = end;
+      slashes = 0;
+      escaped = 0;
+      continue;
+    }
+    size_t at = i, start = n;
+    unsigned c = '\\';
+    i++;
+    if (i < size && text[i] == 'u' && (escaped || !(slashes % 2))) {
       while (i < size && text[i] == 'u') {
         i++;
       }
@@ -5433,12 +5489,9 @@ static void unicode_input(Java *j) {
         c = 16 * c + (d <= '9' ? d - '0' : (d | 32) - 'a' + 10);
       }
       if (c >= 2048) {
-        offsets[n] = at;
         bytes[n++] = (char)(224 | (c >> 12));
-        offsets[n] = at;
         bytes[n++] = (char)(128 | ((c >> 6) & 63));
       } else if (c >= 128) {
-        offsets[n] = at;
         bytes[n++] = (char)(192 | (c >> 6));
       }
       escaped = 1;
@@ -5446,15 +5499,15 @@ static void unicode_input(Java *j) {
       escaped = 0;
     }
     slashes = c == '\\' ? slashes + 1 : 0;
-    offsets[n] = at;
     bytes[n++] = (char)(escaped && c >= 128 ? 128 | (c & 63) : c);
+    if (escaped) {
+      j->escapes[j->escape_count++] = (UnicodeEscape){start, n, i};
+    }
   }
-  offsets[n] = size;
   bytes[n] = 0;
   Source *input = source_alloc(original->arena, sizeof *input);
   *input = (Source){original->path, bytes, n, original->arena};
   j->l.source = input;
-  j->offsets = offsets;
 }
 
 /* Member types are emitted with Java binary names outside the enclosing
@@ -5786,7 +5839,7 @@ static Node *print_entry(Java *j, Lexer tokens) {
       return NULL;
     }
     source_append_print(
-        &program, j->original, j->offsets ? j->offsets[at] : at,
+        &program, j->original, original_offset(j, at),
         source_text(j->original->arena, literal.text, literal.text_length),
         literal.text_length);
   }
@@ -5822,7 +5875,7 @@ static Node *java_parse(Frontend *frontend, Source *source, const char **files,
   if (frontend->mark_source && translated->length >= (1u << 20)) {
     size_t words = (translated->length - 1) / 32 + 1;
     uint32_t *marks = source_alloc(translated->arena, words * sizeof *marks);
-    frontend->mark_source(translated->text, translated->length, ".{}\"'/\\`", marks);
+    frontend->mark_source(translated->text, translated->length, java_marks, marks);
     j.source_marks = marks;
   }
   next(&j);
