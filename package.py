@@ -6,6 +6,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent
 COMPILER = ROOT.parents[1]
 NAME = "java"
+DISPLAY_NAME = "Java"
+SOURCE_ENDINGS = (".java",)
 CORE_CONTRACT = 2
 MAKE_PREFIX = "JAVA_FRONTEND"
 ARCHIVE = "libziran-java.a"
