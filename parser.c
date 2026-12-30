@@ -52,6 +52,8 @@ typedef struct Deferred {
 
 typedef struct Name {
   struct Name *next;
+  struct NameIndex *index;
+  uint32_t unindexed; /* The names from here to the next one with an index. */
   const char *name, *type;
   int is_static;
   const char *parameter, *signature, *overload, *thrown;
@@ -250,13 +252,74 @@ static int after(Java *j, const char *token) {
   return token_is(&look, token);
 }
 
+/* A table of the names from FIRST to LAST, for a list that is long enough to need one.
+ * A program can import hundreds of types, and nearly every word may name one. */
+typedef struct NameIndex {
+  Name *first, *last;
+  uint32_t mask;
+  Name *slots[];
+} NameIndex;
+
+enum { UNINDEXED_NAMES = 16 };
+
+static uint32_t name_hash(const char *name) {
+  uint32_t hash = 2166136261u;
+  for (; *name; name++) {
+    hash = (hash ^ (unsigned char)*name) * 16777619u;
+  }
+  return hash ^ hash >> 15;
+}
+
+static Name **name_slot(NameIndex *index, const char *key) {
+  uint32_t at = name_hash(key) & index->mask;
+  while (index->slots[at] && strcmp(index->slots[at]->name, key)) {
+    at = (at + 1) & index->mask;
+  }
+  return &index->slots[at];
+}
+
 static Name *lookup(Name *names, const char *key) {
   for (; names; names = names->next) {
-    if (!strcmp(names->name, key)) {
+    /* A copied name brings along an index that belongs to the original. */
+    if (names->index && names->index->first == names) {
+      Name *found = *name_slot(names->index, key);
+      if (found) {
+        return found;
+      }
+      names = names->index->last; /* Later names may have been added to the end. */
+    } else if (!strcmp(names->name, key)) {
       return names;
     }
   }
   return NULL;
+}
+
+static void index_names(Java *j, Name *first) {
+  uint32_t count = 0, size = 64;
+  for (Name *n = first; n; n = n->next) {
+    count++;
+  }
+  /* The part without an index may grow with the list, or a table for every few names
+   * would take more memory than the names. */
+  if (first->unindexed < count / 128) {
+    return;
+  }
+  while (size < count * 2) {
+    size *= 2;
+  }
+  NameIndex *index =
+      source_alloc(j->l.source->arena, sizeof *index + size * sizeof(Name *));
+  index->first = first;
+  index->mask = size - 1;
+  for (Name *n = first; n; n = n->next) {
+    Name **slot = name_slot(index, n->name);
+    if (!*slot) {
+      *slot = n; /* The first of several names hides the others. */
+    }
+    index->last = n;
+  }
+  first->index = index;
+  first->unindexed = 0;
 }
 
 static void declare(Java *j, Name **names, const char *name, const char *type,
@@ -264,6 +327,10 @@ static void declare(Java *j, Name **names, const char *name, const char *type,
   Name *n = source_alloc(j->l.source->arena, sizeof *n);
   *n = (Name){.next = *names, .name = name, .type = type, .is_static = is_static};
   *names = n;
+  n->unindexed = n->next ? n->next->unindexed + 1 : 1;
+  if (n->unindexed % UNINDEXED_NAMES == 0) {
+    index_names(j, n);
+  }
 }
 
 static void expression(Java *j, const char *target);

@@ -220,7 +220,9 @@ static void emit_class_objects(Java *j) {
     visible_annotations(j, item);
   }
   /* Class literals are usable from static initializers, before the first
-   * statement of main. Set their type metadata at construction time. */
+   * statement of main. Set their type metadata at construction time. The last
+   * literal comes first. All are inserted at once, as a program's text can be long. */
+  const char *all = "";
   for (Name *item = j->literals; item; item = item->next) {
     const char *name = binary_name(j, item->name);
     const char *code = primitive_descriptor(item->name);
@@ -234,14 +236,13 @@ static void emit_class_objects(Java *j) {
             ? format(j, "value != null && $getClass(value).name === '%s'", name)
             : type_test(j, !strncmp(item->name, "java.lang.", 10) ? item->name + 10
                                                                   : item->name);
-    wrap(j, 0,
-         format(j,
-                "const %s = new $JavaClass('%s',%s,'%s',%d,(value: unknown) => %s); "
-                "$javaTypes.set('%s',%s); ",
-                item->type, name, item->base, code ? code : "",
-                sdk ? sdk->modifiers : -1, test, name, item->type),
-         "");
+    all = format(j,
+                 "const %s = new $JavaClass('%s',%s,'%s',%d,(value: unknown) => %s); "
+                 "$javaTypes.set('%s',%s); %s",
+                 item->type, name, item->base, code ? code : "",
+                 sdk ? sdk->modifiers : -1, test, name, item->type, all);
   }
+  wrap(j, 0, all, "");
   wrap(j, 0, class_registry, "");
   wrap(j, 0, class_support, "");
   module_object(j);
