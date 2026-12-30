@@ -84,6 +84,7 @@ typedef struct {
   Lexer l;
   Frontend *frontend;
   Source *normalized;
+  const uint32_t *body_marks;
   Token last;
   char *buffer;
   size_t length, capacity, consumed;
@@ -4950,12 +4951,38 @@ static Name *functional_parameters(Java scan) {
   return head;
 }
 
+/* Only the declaration pass jumps. Let the lexer consume each possible
+ * comment, escape or literal in full before consulting the next mask. The
+ * ordinary parse still reads and checks every token in the body. */
+static void body_token(Java *j) {
+  Lexer *l = &j->l;
+  if (j->body_marks && !j->normalized) {
+    size_t pos = l->at;
+    while (pos < l->source->length) {
+      uint32_t bits = j->body_marks[pos / 32] >> (pos % 32);
+      if (bits) {
+        while (!(bits & 1)) {
+          bits >>= 1;
+          pos++;
+        }
+        break;
+      }
+      pos += 32 - pos % 32;
+    }
+    l->at = pos < l->source->length ? pos : l->source->length;
+  }
+  next(j);
+}
+
 /* Java member lookup is independent of declaration order. Collect names
  * before parsing initializers and method bodies, respecting nested blocks. */
 static void skip_body(Java *j) {
-  expect(j, "{");
+  if (!token_is(&j->l, "{")) {
+    error(j, "expected '{'");
+  }
   int depth = 1;
   while (depth) {
+    body_token(j);
     if (j->l.token.kind == TOK_END) {
       error(j, "unterminated block");
     }
@@ -4965,8 +4992,8 @@ static void skip_body(Java *j) {
     if (token_is(&j->l, "}")) {
       depth--;
     }
-    next(j);
   }
+  next(j);
 }
 
 #include "records.h"
@@ -5134,23 +5161,20 @@ static void class_names(Java *j) {
                                : overload_name(j, method);
       }
     }
-    int braces = 0;
     while (scan.l.token.kind != TOK_END) {
-      if (!braces && !constructor && token_is(&scan.l, "throws")) {
+      if (!constructor && token_is(&scan.l, "throws")) {
         Lexer look = scan.l;
         lex_next(&look);
         j->members->thrown = look.token.text;
       }
-      if (take(&scan, "{")) {
-        braces++;
-      } else if (take(&scan, "}")) {
-        if (!braces) {
-          error(&scan, "expected ';' or method body");
-        }
-        if (!--braces && !token_is(&scan.l, ";")) {
+      if (token_is(&scan.l, "{")) {
+        skip_body(&scan);
+        if (!token_is(&scan.l, ";")) {
           break;
         }
-      } else if (!braces && take(&scan, ";")) {
+      } else if (take(&scan, "}")) {
+        error(&scan, "expected ';' or method body");
+      } else if (take(&scan, ";")) {
         break;
       } else {
         next(&scan);
@@ -5783,6 +5807,13 @@ static Node *java_parse(Frontend *frontend, Source *source, const char **files,
             .original = source,
             .normalized = normalized};
   unicode_input(&j);
+  Source *translated = j.l.source;
+  if (frontend->mark_source && translated->length >= (1u << 20)) {
+    size_t words = (translated->length - 1) / 32 + 1;
+    uint32_t *marks = source_alloc(translated->arena, words * sizeof *marks);
+    frontend->mark_source(translated->text, translated->length, "{}\"'/\\`", marks);
+    j.body_marks = marks;
+  }
   next(&j);
   Lexer tokens = j.l;
   inspect_selectors(&j);
