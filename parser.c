@@ -180,7 +180,7 @@ static const char *format(Java *j, const char *pattern, ...) {
 
 static void append(Java *j, const char *text, size_t n) {
   if (j->normalized && n && *text != ' ' && *text != '\n') {
-    Arena *arena = j->l.source->arena;
+    Arena *arena = j->original->arena;
     size_t origin = text == j->last.text ? j->last.start : j->l.token.start;
     if (j->offsets) {
       origin = j->offsets[origin];
@@ -1922,7 +1922,7 @@ static void wrap(Java *j, size_t start, const char *prefix, const char *suffix) 
   j->normalized = normalized;
   memmove(j->buffer + start + n, j->buffer + start, end - start);
   memcpy(j->buffer + start, prefix, n);
-  for (SourcePosition *p = j->l.source->arena->positions;
+  for (SourcePosition *p = normalized ? normalized->arena->positions : NULL;
        p && p->generated == normalized && p->offset >= start; p = p->previous) {
     p->offset += n;
   }
@@ -5364,7 +5364,7 @@ static void member(Java *j, int interface) {
  * eligible backslash starts an escape. Map translated bytes back to their
  * spelling when the shared checker reports a source location. */
 static void unicode_input(Java *j) {
-  Source *original = j->original;
+  Source *original = j->l.source;
   const char *text = original->text;
   if (!strstr(text, "\\u")) {
     return;
@@ -5742,8 +5742,10 @@ static Node *print_entry(Java *j, Lexer tokens) {
     if (!token_take(&tokens, ")") || !token_take(&tokens, ";")) {
       return NULL;
     }
-    source_append_print(&program, j->original, j->offsets ? j->offsets[at] : at,
-                        literal.text, literal.text_length);
+    source_append_print(
+        &program, j->original, j->offsets ? j->offsets[at] : at,
+        source_text(j->original->arena, literal.text, literal.text_length),
+        literal.text_length);
   }
   return token_take(&tokens, "}") && token_take(&tokens, "}") &&
                  tokens.token.kind == TOK_END
@@ -5755,7 +5757,20 @@ static Node *java_parse(Frontend *frontend, Source *source, const char **files,
                         size_t count, int entry) {
   (void)files, (void)count, (void)entry;
   Source *normalized = source_alloc(source->arena, sizeof *normalized);
-  Java j = {.l = {.source = source, .rules = &java_lexer_rules},
+  normalized->arena = source->arena;
+  /* Only the normalized text, literal output and source positions outlive
+   * translation. Release lexer strings, name tables, Unicode offsets and
+   * superseded output buffers before constructing the shared syntax tree.
+   * A caller catching a nonlocal exit owns all allocations across that exit. */
+  Arena scratch = {0};
+  Source input = *source;
+  Arena *parent = source->arena;
+  if (!parent->trial && !parent->module_syntax && !parent->script_syntax &&
+      !parent->diagnostics) {
+    input.arena = &scratch;
+  }
+  Java j = {.l = {.source = input.arena == &scratch ? &input : source,
+                  .rules = &java_lexer_rules},
             .frontend = frontend,
             .original = source,
             .normalized = normalized};
@@ -5792,6 +5807,8 @@ static Node *java_parse(Frontend *frontend, Source *source, const char **files,
   if (j.entry && !j.redirect && !frontend->modules->next) {
     Node *program = print_entry(&j, tokens);
     if (program) {
+      source_finish_diagnostics(&scratch);
+      source_free(&scratch);
       return program;
     }
   }
@@ -6199,7 +6216,11 @@ static Node *java_parse(Frontend *frontend, Source *source, const char **files,
                                                : jvm_jdk_profile(),
          "");
   }
-  *normalized = (Source){source->path, j.buffer, j.length, source->arena};
+  source_finish_diagnostics(&scratch);
+  const char *text =
+      input.arena == &scratch ? source_text(parent, j.buffer, j.length) : j.buffer;
+  *normalized = (Source){source->path, text, j.length, parent};
+  source_free(&scratch);
   Node *root = source_parse(normalized, 0);
   java_assignments(root);
   return root;
