@@ -665,6 +665,8 @@ static const char *next_field(const char *field) {
   return field + strlen(field) + 1;
 }
 
+static void enable_network_values(Java *j);
+
 /* A callback may refer to itself or to another callback in its contract.
  * Declare each reachable type once. Only explicit imports expose a simple
  * name, so transitive dependencies never shadow an application type. */
@@ -688,6 +690,18 @@ static void android_listener(Java *j, const char *name, const char *members,
    * caller never imports directly. */
   if (strstr(members, "$Matcher")) {
     j->scan = 1;
+  }
+  if (strstr(members, "$UnixFile")) {
+    enable_network_values(j);
+  }
+  if (strstr(members, "$Calendar")) {
+    j->calendar |= JAVA_EPOCH_INSTANT;
+  }
+  if (strstr(members, "$GraphicsPointF")) {
+    graphics_type(j, GRAPH_POINT_F);
+  }
+  if (strstr(members, "$GraphicsRectF")) {
+    graphics_type(j, GRAPH_RECT_F);
   }
   if (strstr(members, "$GraphicsPoint")) {
     graphics_type(j, GRAPH_POINT);
@@ -1118,7 +1132,6 @@ static const char *print_value_type(const char *owner);
 #include "rows.h"
 #include "logging.h"
 static const char *net_type(const char *owner);
-static void enable_network_values(Java *j);
 static const char *management_type(const char *owner);
 static void enable_management(Java *j);
 #include "xml_stax.h"
@@ -1476,6 +1489,11 @@ static const char *mapped_type(Java *j, const char *base) {
     return xml;
   }
   if (bean_import && imported_owner && xml_dom_type(imported_owner)) {
+    /* SDK implementations satisfy the DOM interface without inheriting the
+     * private state of the in-memory XML library's concrete nodes. */
+    if (java_profile() == JAVA_ANDROID_JAR && lookup(j->android_types, base)) {
+      return base;
+    }
     base = imported_owner;
   }
   if (xml_dom_type(base)) {
@@ -5286,6 +5304,9 @@ static void callback_annotation(Java *j, const char *name) {
   Name *ref = lookup(j->android_types, base);
   if (ref && !strcmp(ref->type, "java.util.regex.Matcher")) {
     write_word(j, format(j, ": ($Matcher|null)%s", name + n));
+  } else if (ref && !strcmp(ref->type, "java.io.File")) {
+    enable_network_values(j);
+    write_word(j, format(j, ": ($UnixFile|null)%s", name + n));
   } else if (graphics) {
     write_word(j, format(j, ": (%s|null)%s", graphics_type(j, graphics), name + n));
   } else if (listener) {
