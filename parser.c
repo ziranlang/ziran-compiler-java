@@ -4900,6 +4900,13 @@ static void statement_body(Java *j) {
                  (token_take(&look, "[") && token_is(&look, "]")));
     if (local) {
       const char *kind = signature_type(j);
+      /* Raw SDK callback parameters may be opaque, but a local primitive
+       * operator still needs its functional descriptor for lambda inference. */
+      Name *ref = lookup(j->android_types, kind);
+      if (ref && !strncmp(ref->type, "java.util.function.", 19) &&
+          function_type(ref->type) && callback_record(j, 'R', ref->type)) {
+        kind = ref->type;
+      }
       int inferred = !strcmp(kind, "var");
       write_word(j, "let");
       for (;;) {
