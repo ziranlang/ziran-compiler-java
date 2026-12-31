@@ -4134,6 +4134,18 @@ static Name *functional_method(Java *j, const char *target) {
   const char *raw = source_text(j->l.source->arena, target, strcspn(target, "<"));
   Name *descriptor = lookup(j->declared_types, raw);
   if (!descriptor || !descriptor->functional) {
+    Name *listener = lookup(j->android_types, target);
+    const char *slot = listener ? callback_record(j, 'L', listener->type) : NULL;
+    if (slot) {
+      /* Inferred parameters need not be imported by the caller. Keep the
+       * canonical name for Java lookup and emit its SDK storage directly. */
+      Name *method = NULL;
+      declare(j, &method, slot, "void", 0);
+      method->arity = 1;
+      method->parameter = next_field(slot);
+      declare(j, &method->arguments, "", method->parameter, 0);
+      return method;
+    }
     return NULL;
   }
   Name *method = source_alloc(j->l.source->arena, sizeof *method);
@@ -4313,6 +4325,16 @@ static const char *operation_with_range(Java *j, int minimum, int *bounded) {
   return left;
 }
 
+static void functional_annotation(Java *j, const char *type) {
+  const char *storage =
+      !strncmp(type, "android.", 8) ? callback_record(j, 'R', type) : NULL;
+  if (storage) {
+    write_word(j, format(j, ":%s", storage));
+  } else {
+    annotation(j, type);
+  }
+}
+
 static void expression(Java *j, const char *target) {
   Lexer look = j->l;
   int parenthesized = token_take(&look, "(");
@@ -4353,7 +4375,7 @@ static void expression(Java *j, const char *target) {
     write_word(j, ": (");
     if (method->parameter) {
       write_word(j, "$argument");
-      annotation(j, method->parameter);
+      functional_annotation(j, method->parameter);
     }
     write_word(j, ") =>");
     if (!strcmp(member, "new")) {
@@ -4411,7 +4433,7 @@ static void expression(Java *j, const char *target) {
         } else {
           take(j, "final");
           const char *declared = type(j);
-          if (strcmp(declared, argument->type)) {
+          if (strcmp(dispatch_type(j, declared), dispatch_type(j, argument->type))) {
             error(j, "lambda parameter type mismatch");
           }
           parameter = identifier(j);
@@ -4426,8 +4448,8 @@ static void expression(Java *j, const char *target) {
         write_word(j, parameter);
         /* Erased reference parameters accept null, including the absent
          * value supplied to Map.compute. Keep the Java type in locals. */
-        annotation(j, library && !strcmp(argument->type, "String") ? "any"
-                                                                   : argument->type);
+        functional_annotation(
+            j, library && !strcmp(argument->type, "String") ? "any" : argument->type);
         argument = argument->next;
       } while (parenthesized && take(j, ","));
     }
