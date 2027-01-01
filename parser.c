@@ -75,7 +75,7 @@ typedef struct Name {
   int is_annotation, retained, inherited;
   const char *container;
   /* Classes and members that members.h can type. */
-  struct Name *library, *interfaces, *slots, *declaring, *original;
+  struct Name *library, *interfaces, *slots, *needs, *declaring, *original;
   const char *prefix, *rows; /* Package and unread members of a library class. */
   struct Java *home;         /* The other source file that declares this class. */
   int is_enum, is_abstract, used, variadic, spread;
@@ -124,6 +124,7 @@ typedef struct Java {
   const char *owner, *entry, *view, *result, *package;
   Name *members, *locals, *declared_types, *type_parameters;
   Name *bound_types, *local_names;
+  Name *needed; /* Modules that run because a member works only with them. */
   Name *units;
   Libraries *libraries;
   Spellings *spelled;
@@ -774,6 +775,9 @@ static const char *binding_table(Java *j, const char *path, const char *name, si
         continue;
       }
       char *result = strchr(entry, ':');
+      if (!result && strchr(entry, '.')) {
+        continue; /* members.h reads what a member needs. */
+      }
       if (!result || result == entry || !result[1] || !*member) {
         fclose(file);
         source_error(j->l.source, at, "Java: malformed member binding for %s", name);
@@ -4019,14 +4023,8 @@ static const char *operand(Java *j, int *bounded) {
         write_word(j, j->worker ? "yield" : "$schedule(false)");
         kind = "void";
       } else if (take(j, "sleep")) {
-        expect(j, "(");
-        if (j->l.token.kind != TOK_NUMBER || strcmp(j->l.token.text, "0")) {
-          error(j, "only zero-duration sleeps are supported");
-        }
-        next(j);
-        expect(j, ")");
-        write_word(j, j->worker ? "{ $checkInterrupt(); yield; }"
-                                : "{ $checkInterrupt(); $schedule(false); }");
+        write_word(j, j->worker ? "yield* $sleeping" : "$sleep");
+        arguments(j);
         kind = "void";
       } else {
         error(j, "unsupported Thread method");
@@ -7456,6 +7454,9 @@ static Node *java_parse(Frontend *frontend, Source *source, const char **files,
       }
     }
   }
+  for (Name *module = j.needed; module; module = module->next) {
+    wrap(&j, 0, format(&j, "import \"%s\"; ", module->name), "");
+  }
   if (j.icu_versions) {
     wrap(&j, 0, icu_version_support, "");
   }
@@ -7613,6 +7614,14 @@ static Node *java_parse(Frontend *frontend, Source *source, const char **files,
   }
   if (j.threads) {
     wrap(&j, 0, thread_support, "");
+    wrap(&j, 0,
+         !frontend->compiler_root
+             ? "function $pause(ms: number): void {} "
+             : format(&j,
+                      "import { java_pause as $pause } from "
+                      "\"%s/src/compiler/frontends/java/pause.c\"; ",
+                      frontend->compiler_root),
+         "");
   } else if (j.monitors) {
     wrap(&j, 0, jvm_monitors, "");
   }

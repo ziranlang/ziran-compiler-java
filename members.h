@@ -80,7 +80,8 @@ static void library_rows(Java *j, const char *text, const char *directory) {
   }
 }
 
-/* Entries of the classes, and members that the entry spells differently. */
+/* Entries of the classes, members that the entry spells differently, and members that
+ * only work when another file of the library runs as well. */
 static void library_entries(Java *j, const char *text, const char *directory) {
   while (*text) {
     size_t length = strcspn(text, "\n"), name = strcspn(text, " #\n");
@@ -91,6 +92,9 @@ static void library_entries(Java *j, const char *text, const char *directory) {
       const char *target = piece(j, entry + 1, text + length - entry - 1);
       if (*rest != '#') {
         class->type = format(j, "%s%s", directory, target);
+      } else if (!strchr(target, ':')) {
+        declare(j, &class->needs, piece(j, rest + 1, entry - rest - 1),
+                format(j, "%s%s", directory, target), 0);
       } else {
         size_t spelled = strcspn(rest + 1, "( ");
         const char *open = rest + 1 + spelled;
@@ -913,6 +917,10 @@ static const char *slot_signature(Java *j, Name *method) {
 
 /* The entry's name for a library member, which may depend on the overload. */
 static const char *member_slot(Java *j, Name *member, int call) {
+  Name *needs = lookup(member->declaring->needs, member->name);
+  if (needs && !lookup(j->needed, needs->type)) {
+    declare(j, &j->needed, needs->type, NULL, 0);
+  }
   const char *name = NULL, *signature = call ? slot_signature(j, member) : NULL;
   for (Name *s = lookup(member->declaring->slots, member->name); s;
        s = lookup(s->next, member->name)) {

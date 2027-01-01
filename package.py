@@ -13,7 +13,7 @@ MAKE_PREFIX = "JAVA_FRONTEND"
 ARCHIVE = "libziran-java.a"
 UNITS = ("parser.c",)
 # Application images compile these sources separately from the host parser.
-GUEST_SOURCES = ("console.c", "numeric.c")
+GUEST_SOURCES = ("console.c", "numeric.c", "pause.c")
 EXPORTS = ("java_language",)
 # Java expressions reuse the TypeScript package's lexer and precedence parser.
 REQUIRES = ("typescript",)

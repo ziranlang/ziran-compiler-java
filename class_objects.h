@@ -154,6 +154,8 @@ static const char class_registry[] =
     "  for (const key in v) if (key.startsWith('[[java:')) { "
     "    if (name) parents.push(name); name = key.substring(7, key.length - 2); } "
     "  const library = !name; if (library) name = v.__gdxConcreteClass; "
+    "  if (!name && (v instanceof Error || typeof v.message === 'string')) "
+    "return $namedClass($errorClass(v)); "
     "  if (!name) throw new Error('ClassNotFoundException'); "
     "  const mark = '[[java:' + name + ']]'; "
     "  const cls = $class(name, null, '', -1, (value: any) => typeof value === "
@@ -575,6 +577,7 @@ static void class_table(Java *j) {
   if (table && !strcmp(table, j->original->path)) {
     wrap(j, 0, class_registry, "");
     wrap(j, 0, class_support, "");
+    j->error_text = 1; /* Errors of the engine and of libraries have no marker. */
   }
 }
 
