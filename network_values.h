@@ -1,8 +1,8 @@
 /* URI and URL component access is local. No connection or name service is
  * involved in parsing paths, form data, or cookie attributes. */
-static const char *net_type(const char *owner) {
+static const char *net_type(Java *j, const char *owner) {
   if (!strcmp(owner, "java.io.File")) {
-    return "$UnixFile";
+    return lookup(j->libraries->classes, owner) ? NULL : "$UnixFile";
   }
   if (!strcmp(owner, "java.nio.file.Path")) {
     return "$UnixPath";
@@ -72,7 +72,8 @@ static const char *network_call(Java *j) {
   }
 
   Lexer end;
-  const char *field = sdk_member(j, "java.io.File", &end);
+  const char *field =
+      net_type(j, "java.io.File") ? sdk_member(j, "java.io.File", &end) : NULL;
   if (field) {
     const char *names[] = {"separator", "pathSeparator", "separatorChar",
                            "pathSeparatorChar", NULL};

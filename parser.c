@@ -128,7 +128,8 @@ typedef struct Java {
   Name *units;
   Libraries *libraries;
   Spellings *spelled;
-  int float_text, grids, boxes, longs, system, error_text, own_errors, prints;
+  int float_text, grids, boxes, longs, system, error_text, error_members, own_errors,
+      prints;
   int comparisons, formats, console;
   size_t helpers;             /* The length of the text put before the program. */
   int library_sources;        /* 1: java.util comes from library/, 2: it does not. */
@@ -196,7 +197,8 @@ typedef struct Java {
   int pipelines, util_errors, sql_errors, rows, trees, inputs, arrays, buffers,
       sequences, maps, vectors, geometry, calendar, swing, atomics, printing, images,
       rasters, samples, data_buffers, amounts, events, builders, class_objects,
-      redirect, throwables, typed_catches, services, finalization, in_main, weak_refs;
+      redirect, library_member, stream_entries, library_values, library_locales,
+      throwables, typed_catches, services, finalization, in_main, weak_refs;
   JavaModule *module, *modules;
   const char *lambda_throws, *expected;
   Source *original;
@@ -467,6 +469,7 @@ static const char *type_test(Java *j, const char *name);
 static void lambda_defaults(Java *j, const char *kind);
 static const char *unboxed_kind(Java *j, const char *kind);
 static const char *interface_call(Java *j);
+static int error_kind(Java *j, const char *kind);
 static const char *caught_member(Java *j, size_t start, const char *name);
 static const char *throwable_base(Java *j, Name *class, int *direct);
 static const char *throwable_named(Java *j, const char *kind);
@@ -1366,7 +1369,7 @@ static const char *print_value_type(const char *owner);
 #include "diagnostics.h"
 #include "rows.h"
 #include "logging.h"
-static const char *net_type(const char *owner);
+static const char *net_type(Java *j, const char *owner);
 static const char *management_type(const char *owner);
 static void enable_management(Java *j);
 #include "xml_stax.h"
@@ -1637,10 +1640,16 @@ static const char *mapped_type(Java *j, const char *base) {
     j->icu_versions = 1;
     return "$IcuVersion";
   }
+  if (stream_interface(base)
+          ? !bean_import
+          : bean_import && bean_import->type && stream_interface(bean_import->type)) {
+    return "any";
+  }
   if (bean_import && bean_import->type &&
       (bean_type(bean_import->type) || scan_type(bean_import->type) ||
        stream_type(bean_import->type) || tree_type(bean_import->type) ||
-       image_type(bean_import->type) || !strcmp(bean_import->type, "java.io.File"))) {
+       image_type(bean_import->type) || locale_type(bean_import->type) ||
+       text_format_type(bean_import->type) || net_type(j, bean_import->type))) {
     base = bean_import->type;
   }
   if ((!strcmp(base, "PrintStream") || !strcmp(base, "ByteArrayOutputStream")) &&
@@ -1736,9 +1745,9 @@ static const char *mapped_type(Java *j, const char *base) {
     j->text_format = 1;
     return text_format_type(base);
   }
-  if (net_type(base)) {
+  if (net_type(j, base)) {
     enable_network_values(j);
-    return net_type(base);
+    return net_type(j, base);
   }
   if (management_type(base)) {
     enable_management(j);
@@ -2674,8 +2683,11 @@ static Name *reified_declaration(Java *j, const char *name) {
 }
 
 static Name *functional_method(Java *j, const char *target);
+static void library_argument(Java *j, Name *method, const char *parameter, size_t start,
+                             size_t end, const char *kind);
 
 #include "members.h"
+#include "library_results.h"
 #include "storage_names.h"
 #include "objects_members.h"
 
@@ -2807,14 +2819,19 @@ static const char *type_test(Java *j, const char *name) {
   const char *base = source_text(j->l.source->arena, name, strcspn(name, "<"));
   const char *mark = class_marker(j, base, 0);
   const char *throwable = throwable_named(j, base);
+  Name *class = throwable ? NULL : class_of(j, base);
+  if (class && class->prefix && error_kind(j, base)) {
+    throwable = class->name;
+  }
   if (throwable) {
-    /* The errors of the engine have no marks. */
+    /* The errors of the engine have no marks, and those of a library only some. */
     return format(j,
                   "typeof value === 'object' && value !== null && (%s in value || "
-                  "value instanceof Error && %s)",
+                  "$thrown(value) && %s)",
                   mark, caught_test(j, "value", throwable));
   }
-  return format(j, "typeof value === 'object' && value !== null && %s in value", mark);
+  /* A value of a library can be callable as well. */
+  return format(j, "value != null && (value as any)[%s] === true", mark);
 }
 
 static const char java_marks[] = ".{}\"'/\\`";
@@ -3232,12 +3249,12 @@ static const char *sdk_constructor(Java *j) {
     arguments(j);
     return owner;
   }
-  if (net_type(owner) && token_is(&look, "(")) {
+  if (net_type(j, owner) && token_is(&look, "(")) {
     while (j->l.token.start < look.token.start) {
       next(j);
     }
     enable_network_values(j);
-    write_word(j, format(j, "new %s", net_type(owner)));
+    write_word(j, format(j, "new %s", net_type(j, owner)));
     arguments(j);
     return owner;
   }
@@ -4201,7 +4218,7 @@ static const char *operand(Java *j, int *bounded) {
        * Subsequent members operate on the value returned by that export. */
       int instance = !type_qualifier;
       type_qualifier = 0;
-      if (token_is(&j->l, "(") && (!strcmp(name, "getClass") ||
+      if (token_is(&j->l, "(") && ((!strcmp(name, "getClass") && after(j, ")")) ||
                                    (!strcmp(name, "getDeclaringClass") &&
                                     class_of(j, kind) && class_of(j, kind)->is_enum))) {
         kind = object_class(j, primary_start, kind, name[3] == 'D');
@@ -4556,7 +4573,10 @@ static const char *operand(Java *j, int *bounded) {
         kind = builder_method(j, kind, name);
         continue;
       }
-      if (instance && builder_type(j, kind) && token_is(&j->l, "(")) {
+      if (instance && token_is(&j->l, "(") &&
+          (builder_type(j, kind) ||
+           (!strcmp(name, "append") && !strcmp(kind, "Appendable") &&
+            !lookup(j->declared_types, kind)))) {
         kind = builder_method(j, kind, name);
         continue;
       }
@@ -4640,11 +4660,7 @@ static const char *operand(Java *j, int *bounded) {
         continue;
       }
       const char *typed = instance ? boxed_member(j, primary_start, kind, name) : NULL;
-      if (instance && !typed &&
-          (!strcmp(kind, "$caught") ||
-           ((!strcmp(kind, "Throwable") || !strcmp(kind, "Exception") ||
-             !strcmp(kind, "RuntimeException")) &&
-            !lookup(j->declared_types, kind)))) {
+      if (instance && !typed && token_is(&j->l, "(") && error_kind(j, kind)) {
         typed = caught_member(j, primary_start, name);
       }
       if (instance && !typed) {
@@ -4657,8 +4673,10 @@ static const char *operand(Java *j, int *bounded) {
       if (!instance && !typed) {
         inherited_static(j, primary_start, kind, name);
       }
+      j->library_member = 0;
       typed = typed ? typed : member_access(j, kind, name);
       if (typed) {
+        library_result(j, primary_start, typed);
         kind = typed;
         continue;
       }
@@ -5716,7 +5734,7 @@ static void statement_body(Java *j) {
               xml_transform_type(owner) || naming_type(owner) || midi_type(owner) ||
               image_stream_type(owner) || image_param_type(owner) ||
               serial_type(owner) || locale_type(owner) || scan_type(owner) ||
-              text_format_type(owner) || net_type(owner) || management_type(owner) ||
+              text_format_type(owner) || net_type(j, owner) || management_type(owner) ||
               xml_stax_type(owner) || xml_sax_type(owner) || xml_dom_type(owner) ||
               archive_type(NULL, owner) || xml_library_type(NULL, owner) ||
               tree_type(owner) || bean_type(owner) || row_type(owner) ||
@@ -6287,7 +6305,7 @@ static void callback_annotation(Java *j, const char *name) {
   Name *ref = lookup(j->android_types, base);
   if (ref && !strcmp(ref->type, "java.util.regex.Matcher")) {
     write_word(j, format(j, ": ($Matcher|null)%s", name + n));
-  } else if (ref && !strcmp(ref->type, "java.io.File")) {
+  } else if (ref && !strcmp(ref->type, "java.io.File") && net_type(j, ref->type)) {
     enable_network_values(j);
     write_word(j, format(j, ": ($UnixFile|null)%s", name + n));
   } else if (graphics) {
@@ -7217,6 +7235,9 @@ static Node *java_parse(Frontend *frontend, Source *source, const char **files,
   if (j.scan) {
     j.java_text = j.builders = j.pipelines = 1;
   }
+  if (j.library_locales) {
+    wrap(&j, 0, library_locale_support, "");
+  }
   if (j.locales) {
     sdk_descriptor(&j, "java.util.Locale.ROOT");
     wrap(&j, 0, locale_support, "");
@@ -7261,6 +7282,12 @@ static Node *java_parse(Frontend *frontend, Source *source, const char **files,
   }
   if (j.trees) {
     wrap(&j, 0, tree_support, "");
+  }
+  if (j.library_values) {
+    wrap(&j, 0, library_value_support, "");
+  }
+  if (j.stream_entries) {
+    wrap(&j, 0, stream_entry_support, "");
   }
   if (j.inputs) {
     wrap(&j, 0, input_support, "");
@@ -7560,6 +7587,9 @@ static Node *java_parse(Frontend *frontend, Source *source, const char **files,
   }
   if (j.xml_sax) {
     wrap(&j, 0, xml_sax_support, "");
+  }
+  if (j.error_members) {
+    wrap(&j, 0, error_member_support, "");
   }
   if (j.stack_frames) {
     wrap(&j, 0, stack_frame_support, "");

@@ -252,6 +252,7 @@ static const char *join(Java *j, const char *text, const char *more, size_t leng
 }
 
 static Name *source_class(Java *j, const char *name);
+static Name *jdk_class(Java *j, const char *name);
 
 /* A type of the table as a kind of this frontend. */
 static const char *library_kind(Java *j, Name *class, const char *text) {
@@ -280,7 +281,9 @@ static const char *library_kind(Java *j, Name *class, const char *text) {
                (strcmp(word, "java.lang.Iterable") || source_class(j, "Iterable"))) {
       out = format(j, "%s%s", out, word + 10);
     } else {
-      out = format(j, "%s%s", out, word);
+      Name *made = lookup(j->libraries->classes, word);
+      made = made ? made : jdk_class(j, word);
+      out = format(j, "%s%s", out, made ? library_name(j, made) : word);
     }
     text += n;
   }
@@ -1048,10 +1051,10 @@ static const char *typed_call(Java *j, const char *receiver, const char *name,
   }
   for (int i = count; best && i--;) {
     const char *parameter = parameter_kind(j, best, i, count);
+    library_argument(j, best, parameter, starts[i], ends[i], kinds[i]);
     if (functional_object(j, parameter, kinds[i])) {
-      size_t length = j->length;
+      wrap(j, ends[i], " as any)", "");
       wrap(j, starts[i], "(", "");
-      wrap(j, ends[i] + j->length - length, " as any)", "");
     }
     if (holds_box(j, kinds[i]) &&
         (plain_kind(parameter) ||
@@ -1063,7 +1066,13 @@ static const char *typed_call(Java *j, const char *receiver, const char *name,
   if (best && takes_class(j, best, count)) {
     written = typed_arguments(j, written, inferred_arguments(j, best, kinds, count));
   }
-  wrap(j, start, written, ")");
+  if (*written == '=') {
+    /* The entry has only a field for what Java also gives through a method. */
+    j->length = start;
+    write_word(j, written + 1);
+  } else {
+    wrap(j, start, written, ")");
+  }
   return best ? inferred(j, best, kinds, count, best->type) : "";
 }
 
@@ -1423,6 +1432,12 @@ static Name *source_class(Java *j, const char *name) {
   return known->library;
 }
 
+/* A class of java.util that this source need not import, since a library uses it. */
+static Name *jdk_class(Java *j, const char *name) {
+  const char *file = uses_library(j) ? library_file(j, name) : NULL;
+  return file ? lookup(source_file(j, file)->units, name + 10) : NULL;
+}
+
 /* Outer.Nested of another file is one exported class there. */
 /* The name of a class inside CLASS. INNER is the entry of one that is still unread. */
 static const char *inner_class(Java *j, Name *class, const char *name, Name **inner) {
@@ -1474,11 +1489,15 @@ static const char *member_use(Java *j, const char *receiver, Name *member) {
   if (token_is(&j->l, "(")) {
     kind = typed_call(j, receiver, member->name, NULL);
   } else {
-    write_word(j, member_slot(j, member, 0));
+    /* A subclass in a library can keep the field of its base in another place. */
+    Name *seen = class_of(j, receiver),
+         *own = seen && seen->prefix ? lookup(seen->slots, member->name) : NULL;
+    write_word(j, own && !own->signature ? own->overload : member_slot(j, member, 0));
     kind = member->type;
   }
   if (member->declaring->prefix) {
     non_null(j, kind);
+    j->library_member = 1;
   }
   return kind;
 }

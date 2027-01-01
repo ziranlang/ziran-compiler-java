@@ -18,6 +18,9 @@ static const char error_text_support[] =
     "if(n==='TypeError')return 'NullPointerException';"
     "if(n.startsWith('stack overflow'))return 'StackOverflowError';"
     "return n.substring(n.lastIndexOf('.')+1);} "
+    "function $thrown(v:any):boolean{return v instanceof Error||"
+    "typeof v.name==='string'&&'message' in v&&"
+    "(v.name.endsWith('Exception')||v.name.endsWith('Error'));} "
     "function $errorMessage(e:any):any{"
     "if(typeof e.getMessage==='function')return e.getMessage();"
     "const n=$errorName(e);if(n==='ArithmeticException')return '/ by zero';"
@@ -156,24 +159,83 @@ static void catch_clauses(Java *j) {
   }
 }
 
+/* What java.lang.Throwable keeps beside the message, for errors of every form. */
+static const char error_member_support[] =
+    "const $errorMore=(e:any):any[]=>{if(e.suppressedErrors===undefined)"
+    "e.suppressedErrors=[];return e.suppressedErrors;}; "
+    "const $errorSuppressed=(e:any):any=>$errorMore(e).slice(); "
+    "const $errorSuppress=(e:any,x:any):void=>{"
+    "if(x===null)throw new Error('NullPointerException');"
+    "if(e===x)throw new Error('IllegalArgumentException');$errorMore(e).push(x);}; "
+    "const $errorInit=(e:any,c:any):any=>{"
+    "if(typeof e.initCause==='function')return e.initCause(c);"
+    "if(c===e)throw new Error('IllegalArgumentException');"
+    "if(e.causeInitialized||$errorCause(e)!==null)"
+    "throw new Error('IllegalStateException');"
+    "e.cause=c;e.causeInitialized=true;return e;}; "
+    "const $errorPrint=(e:any,out:any):void=>{out.println($errorText(e));}; "
+    "const $errorFill=(e:any):any=>e; "
+    "const $errorSetFrames=(e:any,frames:any):void=>{e.stackFrames=frames.slice();}; "
+    /* The engine writes '    at name (file:line)'. */
+    "const $errorFrames=(e:any):any=>{if(e.stackFrames)return e.stackFrames.slice();"
+    "const out:any[]=[];for(const row of String(e.stack||'').split('\\n')){"
+    "const at=row.trim(),open=at.lastIndexOf(' (');"
+    "if(!at.startsWith('at ')||open<0)continue;"
+    "const where=at.substring(open+2,at.length-1),colon=where.lastIndexOf(':'),"
+    "file=colon<0?where:where.substring(0,colon),name=at.substring(3,open);"
+    "out.push(new $JavaStackFrame(file,name.substring(name.lastIndexOf('.')+1),"
+    "file+'.java',colon<0?-1:Number(where.substring(colon+1))));}return out;}; ";
+
+/* Whether KIND is an exception: one of the JDK, the program or a library. */
+static int error_kind(Java *j, const char *kind) {
+  for (int depth = 0; kind && depth < 60; depth++) {
+    if (!strcmp(kind, "$caught") || throwable_named(j, kind)) {
+      return 1;
+    }
+    Name *class = class_of(j, kind);
+    kind = class && class->base ? seen_kind(j, class, class->base) : NULL;
+  }
+  return 0;
+}
+
 /* A method of java.lang.Throwable, for an error written since START. */
 static const char *caught_member(Java *j, size_t start, const char *name) {
-  static const char *const methods[][3] = {
-      {"getMessage", "$errorMessage(", "String"},
-      {"getLocalizedMessage", "$errorMessage(", "String"},
-      {"toString", "$errorText(", "String"},
-      {"getCause", "$errorCause(", "Throwable"},
-      {"printStackTrace", "$print($errorText(", "void"}};
+  static const struct {
+    const char *name, *before, *after, *result;
+    int arguments, more;
+  } methods[] = {
+      {"getMessage", "$errorMessage(", ")", "String", 0, 0},
+      {"getLocalizedMessage", "$errorMessage(", ")", "String", 0, 0},
+      {"toString", "$errorText(", ")", "String", 0, 0},
+      {"getCause", "$errorCause(", ")", "Throwable", 0, 0},
+      {"printStackTrace", "$print($errorText(", ")+'\\n',1)", "void", 0, 0},
+      {"printStackTrace", "$errorPrint(", ")", "void", 1, 1},
+      {"initCause", "$errorInit(", ")", "Throwable", 1, 1},
+      {"addSuppressed", "$errorSuppress(", ")", "void", 1, 1},
+      {"getSuppressed", "$errorSuppressed(", ")", "Throwable[]", 0, 1},
+      {"fillInStackTrace", "$errorFill(", ")", "Throwable", 0, 1},
+      {"getStackTrace", "$errorFrames(", ")", "java.lang.StackTraceElement[]", 0, 2},
+      {"setStackTrace", "$errorSetFrames(", ")", "void", 1, 2}};
+
   for (size_t i = 0; i < sizeof methods / sizeof *methods; i++) {
-    if (!strcmp(name, methods[i][0]) && token_is(&j->l, "(") && after(j, ")")) {
-      next(j);
-      next(j);
-      j->error_text = 1;
-      int trace = !strcmp(name, "printStackTrace");
-      j->console |= trace;
-      wrap(j, start, methods[i][1], trace ? ")+'\\n',1)" : ")");
-      return methods[i][2];
+    if (strcmp(name, methods[i].name) || !token_is(&j->l, "(") ||
+        !after(j, ")") != methods[i].arguments) {
+      continue;
     }
+    next(j);
+    j->error_text = 1;
+    j->console |= !strcmp(name, "printStackTrace") && !methods[i].arguments;
+    j->error_members |= methods[i].more != 0;
+    if (methods[i].more) {
+      j->stack_frames = j->objects = 1;
+    }
+    if (methods[i].arguments) {
+      write_word(j, ",");
+      operation(j, 2);
+    }
+    expect(j, ")");
+    wrap(j, start, methods[i].before, methods[i].after);
+    return methods[i].result;
   }
   return NULL;
 }
