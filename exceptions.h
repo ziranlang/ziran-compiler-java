@@ -117,6 +117,9 @@ static const char *caught_test(Java *j, const char *error, const char *name) {
   if (class && !class->prefix) {
     return format(j, "%s instanceof %s", error, static_name(j, class));
   }
+  /* The source may have a name of its own for the class of a library. */
+  const Name *library = class ? class : class_of(j, name);
+  name = library && library->prefix ? library->name : name;
   const char *simple = strrchr(name, '.');
   j->typed_catches = 1;
   return format(j, "$javaCatches(%s, '%s')", error, simple ? simple + 1 : name);
