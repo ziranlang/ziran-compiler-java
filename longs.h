@@ -48,8 +48,6 @@ static const char big_long_support[] =
     "Number(BigInt(v)>>32n);} "
     "function $longLow(v:any):number{return typeof v==='number'?v>>>0:"
     "Number(BigInt.asUintN(32,BigInt(v)));} "
-    "function $longStep(a:any,i:number,by:number,after:number):any{"
-    "const old=a[i],now=$longAdd(old,by);a[i]=now;return after?now:old;} "
     "function $longResult(v:bigint):any{const n=Number(v);"
     "return Number.isSafeInteger(n)?n:v;} "
     "function $longOf(v:bigint):any{return $longResult(BigInt.asIntN(64,v));} "
@@ -300,114 +298,5 @@ static int long_operation(Java *j, size_t start, size_t middle, const char *op,
     wrap(j, middle, format(j, ",'%s'", op), "");
   }
   wrap(j, start, name, ")");
-  return 1;
-}
-
-/* Adds one to the boxed variable written since START, or takes one away. */
-static void step_box(Java *j, size_t start, const char *kind, const char *op,
-                     int before) {
-  const char *name =
-      source_text(j->l.source->arena, j->buffer + start, j->length - start);
-  const char *plain = unboxed_kind(j, kind);
-  j->length = start;
-  j->boxes |= 1;
-  write_word(j, format(j, "%s ?? $null()", name));
-  wrap(j, start, "(", format(j, ") %c 1", *op));
-  convert(j, start, plain, !strcmp(plain, "float") ? "double" : "int");
-  if (!strcmp(plain, "long") && big_longs(j)) {
-    j->length = start;
-    j->longs = 1;
-    write_word(j, format(j, "$longAdd(%s ?? $null(),%c1)", name, *op));
-  }
-  wrap(j, start, format(j, "(%s =", name), ")");
-  if (!before && !strcmp(plain, "long") && big_longs(j)) {
-    wrap(j, start, "$longAdd(", format(j, ",%c1)", *op == '+' ? '-' : '+'));
-  } else if (!before) {
-    wrap(j, start, "(", format(j, "%c 1)", *op == '+' ? '-' : '+'));
-  }
-}
-
-/* Whether the value of the step since START is not used: it is a statement. */
-static int step_statement(const Java *j, size_t start, int before) {
-  Lexer look = j->l;
-  if (!before) {
-    lex_next(&look);
-  }
-  while (start && strchr(" \n", j->buffer[start - 1])) {
-    start--;
-  }
-  return token_is(&look, ";") && start && strchr(";{}", j->buffer[start - 1]);
-}
-
-/* Steps an element of an array, whose index is written once. */
-static int step_element(Java *j, size_t start, const char *kind, int by, int before) {
-  size_t at = j->length;
-  while (at > start && strchr(" \n", j->buffer[at - 1])) {
-    at--;
-  }
-  if (at == start || j->buffer[at - 1] != ']') {
-    return 0;
-  }
-  size_t end = at - 1;
-  for (unsigned depth = 0; at-- > start;) {
-    depth += j->buffer[at] == ']';
-    depth -= j->buffer[at] == '[';
-    if (!depth) {
-      break;
-    }
-  }
-  j->buffer[at] = ',';
-  j->length = end;
-  if (!strcmp(kind, "long")) {
-    j->longs = 1;
-    wrap(j, start, "$longStep(", format(j, ",%d,%d)", by, before));
-    return 1;
-  }
-  wrap(j, start,
-       format(j,
-              "((a:number[],i:number):number=>{const old=a[i],now=(old+%d)%s;a[i]=now;"
-              "return %s;})(",
-              by,
-              !strcmp(kind, "byte")    ? "<<24>>24"
-              : !strcmp(kind, "short") ? "<<16>>16"
-                                       : "&65535",
-              before ? "now" : "old"),
-       ")");
-  return 1;
-}
-
-/* A step of the number written since START that stays in the range of its type. The
- * step of a loop counter, of an element of an int array and one whose int value is used
- * stay the plain ones, which are right for all but the largest int. */
-static int step_number(Java *j, size_t start, const char *kind, const char *op,
-                       int before) {
-  int big = !strcmp(kind, "long") && big_longs(j), word = !strcmp(kind, "int");
-  if (!big && (!integral(kind) || (word && !step_statement(j, start, before)))) {
-    return 0;
-  }
-  const char *name = piece(j, j->buffer + start, j->length - start);
-  if (strpbrk(name, "(){},?:=!&|/%<>~^'\"") || strstr(name, "++") ||
-      strstr(name, "--")) {
-    return !word && step_element(j, start, kind, *op == '+' ? 1 : -1, before);
-  }
-  j->length = start;
-  j->longs |= big;
-  write_word(j, format(j, big ? "$longAdd(%s,%c1)" : "%s %c 1", name, *op));
-  if (!big) {
-    convert(j, start, kind, "int");
-  }
-  if (word) {
-    wrap(j, start, format(j, "%s =", name), "");
-    return 1;
-  }
-  wrap(j, start, format(j, "(%s =", name), ")");
-  if (!before && !step_statement(j, start, before)) {
-    write_word(j, format(j, big ? ",%c1" : "%c 1", *op == '+' ? '-' : '+'));
-    if (big) {
-      wrap(j, start, "$longAdd(", ")");
-    } else {
-      convert(j, start, kind, "int");
-    }
-  }
   return 1;
 }

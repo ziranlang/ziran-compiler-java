@@ -41,7 +41,10 @@ static const char *print_call(Java *j, int to_error) {
     } else if (!token_is(&j->l, ")")) {
       size_t start = j->length;
       const char *printed = operation(j, 2);
-      if (!number_text(j, start, printed) && j->vectors) {
+      if (number_text(j, start, printed)) {
+      } else if (!*printed || any_kind(j, printed)) {
+        wrap(j, start, "\"\"+(", ")");
+      } else if (j->vectors) {
         wrap(j, start, "$vectorPrint(", ")");
       }
     }

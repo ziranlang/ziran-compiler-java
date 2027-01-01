@@ -156,12 +156,16 @@ typedef struct Java {
   int access, abstract, is_final, is_native, is_private, in_switch, in_constructor,
       char_sequences;
   int synchronized, monitors, threads;
-  int ending;          /* Runs something at the end of the program. */
-  Name *natives;       /* Native methods of library/, which host.c has. */
-  int reads_arguments; /* A main method names its parameter. */
-  int other_main;      /* A method named main cannot start the program. */
-  int long_calls;      /* Static methods of Long for big longs. */
-  int big_longs;       /* 2 if values of long may be big integers, 1 if not. */
+  int ending;              /* Runs something at the end of the program. */
+  Name *natives;           /* Native methods of library/, which host.c has. */
+  int reads_arguments;     /* A main method names its parameter. */
+  int other_main;          /* A method named main cannot start the program. */
+  int long_calls;          /* Static methods of Long for big longs. */
+  int big_longs;           /* 2 if values of long may be big integers, 1 if not. */
+  struct Element *element; /* The element that an operator is going to change. */
+  int keeps_element;       /* ++ or -- before an operand. */
+  size_t updates;          /* One more than where a for loop's last part starts. */
+  int elements, new_arrays, divides, chars, catches;
   size_t loose_dot;    /* Where the name starts of a library method for any receiver. */
   size_t field_end;    /* Where a field of a bound library ends. */
   const char *factory; /* The static method that a library has for a constructor. */
@@ -2200,7 +2204,7 @@ static int sized_grid(Java *j) {
 
 static const char grid_support[] =
     "function $grid(d:number[],at:number,v:any):any{const n=d[at];if(n<0)throw new "
-    "Error('NegativeArraySizeException');const r:any[]=[];r.length=n;"
+    "Error('NegativeArraySizeException: '+n);const r:any[]=[];r.length=n;"
     "if(at+1===d.length)return r.fill(v);"
     "for(let i=0;i<n;i++)r[i]=$grid(d,at+1,v);return r;}";
 
@@ -2801,6 +2805,8 @@ static void convert(Java *j, size_t start, const char *target, const char *from)
 }
 
 #include "longs.h"
+static const char *storage_type(Java *j, const char *kind);
+#include "elements.h"
 
 static const char *operation_with_range(Java *j, int minimum, int *bounded);
 
@@ -4070,7 +4076,10 @@ static const char *joined_function(Java *j, const char *kind, const JavaFn *fn,
 static const char *operand(Java *j, int *bounded) {
   *bounded = 0;
   size_t primary_start = j->length;
-  int type_qualifier = 0, nullable_array = 0;
+  int type_qualifier = 0, nullable_array = 0, chained = 0;
+  int kept = j->keeps_element;
+  Element element;
+  j->keeps_element = 0;
   list_of_array(j);
   system_stream(j);
   qualify(j);
@@ -4449,27 +4458,18 @@ static const char *operand(Java *j, int *bounded) {
     write_word(j, t.text);
     next(j);
     size_t value = j->length;
+    j->keeps_element = t.text[1] != 0;
     kind = operation(j, 14);
-    if (holds_box(j, kind)) {
-      if (t.text[1]) {
-        const char *name = piece(j, j->buffer + value, j->length - value);
-        j->length = start;
-        write_word(j, name);
-        step_box(j, start, kind, t.text, 1);
-      } else {
-        kind = unbox(j, value, kind);
-      }
-    } else if (t.text[1] && !strchr("!~", *t.text)) {
+    if (t.text[1]) {
+      const Element *changed = changed_element(j);
       const char *name = piece(j, j->buffer + value, j->length - value);
-      size_t end = j->length;
-      j->length = start;
-      write_word(j, name);
-      if (!step_number(j, start, kind, t.text, 1)) {
-        memset(j->buffer + start, ' ', end - start);
+      if (*kind) {
         j->length = start;
-        write_word(j, t.text);
         write_word(j, name);
+        step_place(j, start, changed, kind, t.text, 1);
       }
+    } else if (holds_box(j, kind)) {
+      kind = unbox(j, value, kind);
     }
     if (!strcmp(kind, "long") && !t.text[1] && big_longs(j)) {
       /* A minus before a small number stays. */
@@ -4534,16 +4534,13 @@ static const char *operand(Java *j, int *bounded) {
         if (reified_array(j, name)) {
           write_word(j, format(j, "$javaArray(%s,", class_object(j, kind)));
         }
-        write_word(
-            j, format(j,
-                      "((length: number) => { if (length < 0) throw new "
-                      "Error('NegativeArraySizeException'); const result: %s[] = []; "
-                      "result.length = length; return result.fill(%s); })(",
-                      mapped_type(j, name),
-                      !strcmp(initial(name), "null") ? "null as any" : initial(name)));
+        j->new_arrays = 1;
+        write_word(j, format(j, "$newArray<%s>(", mapped_type(j, name)));
         expression(j, "int");
         expect(j, "]");
-        write_word(j, ")");
+        write_word(
+            j, format(j, ", %s)",
+                      !strcmp(initial(name), "null") ? "null as any" : initial(name)));
         if (reified_array(j, name)) {
           write_word(j, ")");
         }
@@ -4714,27 +4711,33 @@ static const char *operand(Java *j, int *bounded) {
     reading = NULL;
     if (token_is(&j->l, "(")) {
       arguments(j);
+    } else if (strchr(kind, '[') && take(j, "[")) {
+      if (!chained) {
+        element_start(j, &element, trimmed(j, primary_start, j->length));
+      }
+      size_t at = j->length;
+      expression(j, "int");
+      expect(j, "]");
+      kind = piece(j, kind, strlen(kind) - 2);
+      element_index(j, &element, trimmed(j, at, j->length), kind);
+      chained = token_is(&j->l, "[") && strchr(kind, '[');
+      if (chained) {
+        continue;
+      }
+      int changes = changes_element(j) || (kept && !token_is(&j->l, "."));
+      j->length = primary_start;
+      write_word(j, changes ? element.plain : element.read);
+      if (changes) {
+        element.end = j->length;
+        j->element = source_alloc(j->l.source->arena, sizeof element);
+        *j->element = element;
+      }
     } else if (take(j, "[")) {
       write_word(j, "[");
-      int local_array = t.kind == TOK_NAME && lookup(j->locals, t.text) &&
-                        strchr(kind, '[') &&
-                        !strcmp(lookup(j->locals, t.text)->type, kind);
-      if (local_array) {
-        write_word(
-            j,
-            "((length: number, index: number) => { if (index < 0 || index >= length) "
-            "throw new Error(\"Array index out of bounds\"); return index; })(");
-        write_word(j, t.text);
-        write_word(j, nullable_array ? "!.length," : ".length,");
-      }
       expression(j, "int");
-      if (local_array) {
-        write_word(j, ")");
-      }
       expect(j, "]");
       write_word(j, "]");
-      kind = strchr(kind, '[') ? source_text(j->l.source->arena, kind, strlen(kind) - 2)
-                               : "";
+      kind = "";
     } else if (take(j, ".")) {
       if (take(j, "new")) {
         /* The receiver becomes the enclosing instance of an inner class. */
@@ -5157,16 +5160,12 @@ static const char *operand(Java *j, int *bounded) {
       }
       if (instance && (string || sequence) && !strcmp(name, "charAt") && take(j, "(")) {
         wrap(j, primary_start,
-             sequence ? "((value: $JavaCharSequence, index: number) => { "
-                        "if (typeof value !== 'string') return value.charAt(index); "
-                        "if (index < 0 || index >= value.length) throw new "
-                        "Error('StringIndexOutOfBoundsException'); "
-                        "return value.charCodeAt(index); })("
-                      : "((value: string, index: number) => { "
-                        "if (index < 0 || index >= value.length) throw new "
-                        "Error('StringIndexOutOfBoundsException'); "
-                        "return value.charCodeAt(index); })(",
+             sequence ? "((value: $JavaCharSequence, index: number) => "
+                        "typeof value !== 'string' ? value.charAt(index) : "
+                        "$charAt(value, index))("
+                      : "$charAt(",
              "");
+        j->chars = 1;
         write_word(j, ",");
         expression(j, "int");
         expect(j, ")");
@@ -5195,7 +5194,8 @@ static const char *operand(Java *j, int *bounded) {
              "$JavaCharSequence => { "
              "if (typeof value !== 'string') return value.subSequence(start, end); "
              "if (start < 0 || end < start || end > value.length) throw new "
-             "Error('StringIndexOutOfBoundsException'); "
+             "Error('StringIndexOutOfBoundsException: Range ['+start+', '+end+"
+             "') out of bounds for length '+value.length); "
              "return value.substring(start, end); })(",
              "");
         write_word(j, ",");
@@ -5279,9 +5279,10 @@ static const char *operand(Java *j, int *bounded) {
       }
     } else {
       if (token_is(&j->l, "++") || token_is(&j->l, "--")) {
-        if (unboxed_kind(j, kind)) {
-          step_box(j, primary_start, kind, j->l.token.text, 0);
-        } else if (!step_number(j, primary_start, kind, j->l.token.text, 0)) {
+        const Element *changed = changed_element(j);
+        if (*kind) {
+          step_place(j, primary_start, changed, kind, j->l.token.text, 0);
+        } else {
           write_word(j, j->l.token.text);
         }
         next(j);
@@ -5515,40 +5516,55 @@ static const char *conditional_kind(Java *j, const char *yes, const char *no,
   return !a || !b ? "" : a < 4 && b < 4 ? "" : a > b ? yes : no;
 }
 
-/* Reading this target twice has no effect of its own. */
-static int plain_target(Lexer look, size_t end) {
-  for (; look.token.start < end; lex_next(&look)) {
-    if (look.token.kind != TOK_NAME && look.token.kind != TOK_NUMBER &&
-        !token_is(&look, ".") && !token_is(&look, "[") && !token_is(&look, "]") &&
-        !token_is(&look, "+") && !token_is(&look, "-") && !token_is(&look, "*")) {
-      return 0;
-    }
+static const char unit_support[] =
+    "const $charAt=(s:string,i:number):number=>{if(!(i>=0&&i<s.length))throw new "
+    "Error('StringIndexOutOfBoundsException: Index '+i+"
+    "' out of bounds for length '+s.length);return s.charCodeAt(i);}; ";
+
+static const char divisor_support[] =
+    "const $noDivisor=():never=>{throw new Error('ArithmeticException');}; ";
+
+static void check_divisor(Java *j, size_t start) {
+  const char *value = trimmed(j, start, j->length);
+  size_t digits = strspn(value, "0123456789");
+  if (digits && !value[digits] && strspn(value, "0") < digits) {
+    return;
+  }
+  j->divides = 1;
+  wrap(j, start, "(",
+       digits && !value[digits] ? " as number || $noDivisor())" : " || $noDivisor())");
+}
+
+static int end_place(Java *j, Place place) {
+  if (*place.after) {
+    write_word(j, place.after);
   }
   return 1;
 }
 
-static void check_divisor(Java *j, size_t start) {
-  wrap(j, start,
-       "((divisor: number) => { if (divisor === 0) throw new "
-       "Error('ArithmeticException'); return divisor; })(",
-       ")");
-}
-
 /* x op= y converts its result to the type of x, as x = (T)(x op y) does. */
-static int compound_assignment(Java *j, Lexer begin, size_t start, const char *kind) {
-  const char *op = j->l.token.text, *boxed = unboxed_kind(j, kind);
+static int compound_assignment(Java *j, size_t start, const char *kind,
+                               const Element *element) {
+  const char *op = j->l.token.text, *boxed = unboxed_kind(j, kind), *written = kind;
   kind = boxed ? boxed : kind;
   int text = !strcmp(kind, "String") && !strcmp(op, "+=");
   int narrow = integral(kind), single = !strcmp(kind, "float");
   int boolean = !strcmp(kind, "boolean"),
       wide = !strcmp(kind, "long") && (big_longs(j) || (*op != '+' && *op != '-'));
-  if (!text && ((!narrow && !single && !boolean && !wide && !boxed) ||
-                !plain_target(begin, j->l.token.start))) {
+  if (!text && !element && !narrow && !single && !boolean && !wide && !boxed) {
     return 0;
   }
-  const char *target = piece(j, j->buffer + start, j->length - start);
+  Place place = place_of(j, element, trimmed(j, start, j->length), written);
+  const char *target = place.read;
   const char *simple = piece(j, op, strlen(op) - 1);
-  write_word(j, text ? "+=" : "=");
+  j->length = start;
+  write_word(j, place.before);
+  write_word(j, place.write);
+  write_word(j, text && !element ? "+=" : "=");
+  if (text && element) {
+    write_word(j, place.read);
+    write_word(j, "+");
+  }
   next(j);
   size_t result = j->length;
   if (!text) {
@@ -5572,7 +5588,7 @@ static int compound_assignment(Java *j, Lexer begin, size_t start, const char *k
     if (!number_text(j, value, given) && !literal_text(j, value)) {
       wrap(j, value, "\"\"+(", ")");
     }
-    return 1;
+    return end_place(j, place);
   }
   if (boolean) {
     wrap(j, value, "Number(", ")");
@@ -5580,7 +5596,7 @@ static int compound_assignment(Java *j, Lexer begin, size_t start, const char *k
     j->length--; /* Close the first operand where the operator starts. */
     wrap(j, operator_at + strlen("((Number("), ")", "");
     write_word(j, ") !== 0)");
-    return 1;
+    return end_place(j, place);
   }
   if (!*given) {
     given = strchr("*/%+-", *simple) ? "double" : "int";
@@ -5614,7 +5630,7 @@ static int compound_assignment(Java *j, Lexer begin, size_t start, const char *k
     }
     convert(j, result, kind, "double");
   }
-  return 1;
+  return end_place(j, place);
 }
 
 static const char *operation_with_range(Java *j, int minimum, int *bounded) {
@@ -5628,10 +5644,14 @@ static const char *operation_with_range(Java *j, int minimum, int *bounded) {
     array = lookup(j->locals, j->l.token.text);
   }
   const char *left = operand(j, bounded);
+  const Element *element = changes_element(j) ? changed_element(j) : NULL;
+  const Name *stored = array ? class_of(j, left) : NULL;
   int checked = array && strchr(array->type, '[') && token_is(&j->l, "=") &&
                 !strcmp(j->last.text, "]") && !integral(left) && strcmp(left, "long") &&
                 strcmp(left, "double") && strcmp(left, "float") &&
-                strcmp(left, "boolean") && !unboxed_kind(j, left) && !strchr(left, '.');
+                strcmp(left, "boolean") && !unboxed_kind(j, left) &&
+                !strchr(left, '.') && strcmp(left, "String") &&
+                !(stored && (stored->is_final || stored->is_enum || stored->is_record));
   for (;;) {
     const char *op = j->l.token.text;
     int level = j->l.token.kind == TOK_OPERATOR || token_is(&j->l, "instanceof")
@@ -5682,7 +5702,7 @@ static const char *operation_with_range(Java *j, int minimum, int *bounded) {
       }
       continue;
     }
-    if (level == 2 && strcmp(op, "=") && compound_assignment(j, begin, start, left)) {
+    if (level == 2 && strcmp(op, "=") && compound_assignment(j, start, left, element)) {
       continue;
     }
     size_t operator_at = j->length;
@@ -5748,7 +5768,13 @@ static const char *operation_with_range(Java *j, int minimum, int *bounded) {
         }
         if (checked) {
           class_object(j, array->type);
-          wrap(j, rhs, format(j, "$checkedStore(%s,", array->name), ")");
+        }
+        if (element) {
+          const char *value = trimmed(j, rhs, j->length);
+          j->length = start;
+          write_word(
+              j, element_store(j, element, value, checked ? "$checkedStore" : NULL));
+          element = NULL;
         }
       }
     } else if (level == 4 || level == 5 || level == 9 || level == 10) {
@@ -6188,11 +6214,14 @@ static void statement_body(Java *j) {
     expect(j, ";");
     write_word(j, ";");
     if (!token_is(&j->l, ")")) {
-      expression(j, NULL);
-      while (take(j, ",")) {
-        write_word(j, ",");
+      do {
+        if (j->updates) {
+          write_word(j, ",");
+        }
+        j->updates = j->length + 1;
         expression(j, NULL);
-      }
+      } while (take(j, ","));
+      j->updates = 0;
     }
     expect(j, ")");
     write_word(j, ")");
@@ -8226,6 +8255,18 @@ static Node *java_parse(Frontend *frontend, Source *source, const char **files,
   if (j.float_text || j.wrappers || j.box_values) {
     wrap(&j, 0, float_support, "");
   }
+  if (j.elements) {
+    wrap(&j, 0, element_support, "");
+  }
+  if (j.new_arrays) {
+    wrap(&j, 0, array_support, "");
+  }
+  if (j.chars) {
+    wrap(&j, 0, unit_support, "");
+  }
+  if (j.divides) {
+    wrap(&j, 0, divisor_support, "");
+  }
   if (j.grids) {
     wrap(&j, 0, grid_support, "");
   }
@@ -8499,6 +8540,9 @@ static Node *java_parse(Frontend *frontend, Source *source, const char **files,
   }
   if (j.own_errors) {
     wrap(&j, 0, own_error_support, "");
+  }
+  if (j.catches) {
+    wrap(&j, 0, caught_support, "");
   }
   if (j.error_text || j.typed_catches) {
     wrap(&j, 0, error_text_support, "");

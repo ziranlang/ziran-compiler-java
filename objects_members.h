@@ -30,6 +30,8 @@ static const char *comparable_member(Java *j, size_t start, const char *kind,
   return "int";
 }
 
+static int error_kind(Java *j, const char *kind);
+
 /* A method that every object has, for a value written since START. */
 static const char *object_member(Java *j, size_t start, const char *kind,
                                  const char *name) {
@@ -52,13 +54,19 @@ static const char *object_member(Java *j, size_t start, const char *kind,
   }
   if (strcmp(kind, "Object") && !type_variable(j, kind)) {
     const Name *class = class_of(j, kind);
-    if (!class || find_member(j, kind, name, 1)) {
+    if (class ? find_member(j, kind, name, 1) != NULL : !error_kind(j, kind)) {
       return NULL;
     }
     /* The objects of a library write their own text. */
-    if (class->prefix ? call == 3
-                      : class->is_record || (class->is_enum && call != 2) ||
-                            (class->is_interface && !class->home && !class->members)) {
+    if (!class) {
+      if (call == 3) {
+        return NULL;
+      }
+
+    } else if (class->prefix
+                   ? call == 3
+                   : class->is_record || (class->is_enum && call != 2) ||
+                         (class->is_interface && !class->home && !class->members)) {
       return NULL;
     }
   }
@@ -74,12 +82,11 @@ static const char *object_member(Java *j, size_t start, const char *kind,
     if (holds_number(j, given)) {
       convert(j, at, "Object", given);
     }
-    write_word(j, ", false");
   }
   expect(j, ")");
   wrap(j, start,
-       call == 1   ? "$objectEqual("
-       : call == 2 ? "$objectHash("
+       call == 1   ? "$equalTo("
+       : call == 2 ? "$hashOf("
                    : "$objectText(",
        ")");
   return call == 1 ? "boolean" : call == 2 ? "int" : "String";

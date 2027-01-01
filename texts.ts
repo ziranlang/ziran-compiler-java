@@ -149,7 +149,7 @@ export function subSequence(text: Text, start: number, end: number): string {
 
 export function substring(text: Text, start: number, end: number = text.length): string {
   if (start < 0 || end > text.length || start > end)
-    outside("begin " + start + ", end " + end + ", length " + text.length);
+    outside("Range [" + start + ", " + end + ") out of bounds for length " + text.length);
   return text.substring(start, end);
 }
 

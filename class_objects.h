@@ -235,7 +235,12 @@ static const char class_registry[] =
     "export function $checkedStore<T>(a: object, v: T): T { "
     "  const type = $javaArrays.get(a); "
     "  if (type && type.component && v != null && !type.component.accepts(v)) "
-    "    throw new Error('ArrayStoreException'); return v as T; "
+    "    throw new Error('ArrayStoreException: '+(typeof v==='object'&&!(v as "
+    "any).$box?"
+    "$getClass(v).getName():'java.lang.'+(typeof v==='string'?'String':"
+    "typeof v==='boolean'?'Boolean':typeof v==='number'?Number.isInteger(v)?'Integer':"
+    "'Double':(v as any).$box))); "
+    "  return v as T; "
     "} ";
 
 static const char *primitive_descriptor(const char *name) {

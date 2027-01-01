@@ -39,7 +39,12 @@ public class ArrayList<E> extends AbstractList<E> {
 
   void check(int index) {
     if (index < 0 || index >= count) {
-      throw new IndexOutOfBoundsException("Index " + index + " out of bounds for length " + count);
+      if (fixed == 2 && (count == 1 || count == 2)) {
+        throw new IndexOutOfBoundsException("Index: " + index + " Size: " + count);
+      }
+      String text = "Index " + index + " out of bounds for length " + count;
+      if (fixed != 0) throw new ArrayIndexOutOfBoundsException(text);
+      throw new IndexOutOfBoundsException(text);
     }
   }
 

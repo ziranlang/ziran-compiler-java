@@ -9,6 +9,8 @@ static const char own_error_support[] =
 /* The errors of the engine, of libraries and of Java each have their own form. */
 static const char error_text_support[] =
     "function $errorName(e:any):string{"
+    "if(typeof e.typeName!=='string'&&typeof e.message==='string'&&"
+    "e.message.startsWith('stack overflow'))return 'StackOverflowError';"
     "let n:string=typeof e.typeName==='string'?e.typeName:"
     "typeof e.name==='string'&&e.name!=='Error'?e.name:e.message;"
     /* A helper writes 'NumberFormatException: the message'. */
@@ -16,7 +18,6 @@ static const char error_text_support[] =
     "n=n.substring(0,at+9);"
     "if(n==='Array index out of bounds')return 'ArrayIndexOutOfBoundsException';"
     "if(n==='TypeError')return 'NullPointerException';"
-    "if(n.startsWith('stack overflow'))return 'StackOverflowError';"
     "return n.substring(n.lastIndexOf('.')+1);} "
     "function $thrown(v:any):boolean{return v instanceof Error||"
     "typeof v.name==='string'&&'message' in v&&"
@@ -25,7 +26,8 @@ static const char error_text_support[] =
     "if(typeof e.getMessage==='function')return e.getMessage();"
     "const n=$errorName(e);if(n==='ArithmeticException'&&e.message===n)return '/ by "
     "zero';"
-    "const m=e.message;if(m===undefined||m===null||m===n)return null;"
+    "const m=e.message;if(m===undefined||m===null||m===n||n==='StackOverflowError')"
+    "return null;"
     "return m.startsWith(n+': ')?m.substring(n.length+2):m;} "
     "function $errorClass(e:any):string{"
     "if(typeof e.typeName==='string')return e.typeName;const n=$errorName(e);"
@@ -40,6 +42,15 @@ static const char error_text_support[] =
     "if(typeof e.typeName==='string')return e.toString();"
     "const full=$errorClass(e),m=$errorMessage(e);"
     "return m===null?full:full+': '+m;} ";
+
+/* An error of the engine or of a helper becomes an object of Java when Java code
+ * catches it, always the same one. */
+static const char caught_support[] =
+    "const $caught=(e:any):any=>{if(!(e instanceof Error)||"
+    "typeof (e as any).typeName==='string'||typeof (e as any).getMessage==='function')"
+    "return e;const old=e as any;if(!old.$java){const "
+    "made=new $JavaThrowable($errorClass(e),$errorMessage(e),$errorCause(e));"
+    "made.stack=e.stack;old.$java=made;}return old.$java;}; ";
 
 /* The JDK exception that KIND names, or nothing. */
 static const char *throwable_named(Java *j, const char *kind) {
@@ -84,7 +95,18 @@ static void throwable_names(Java *j) {
   }
 }
 
-/* A single clause for a JDK exception needs no choice. */
+/* Whether a helper has errors of its own for the class NAME. */
+static int helper_error(Java *j, const Name *import, const char *name) {
+  const char *type = import && import->type           ? import->type
+                     : lookup(j->imports, "java.sql") ? format(j, "java.sql.%s", name)
+                                                      : name;
+  return !strcmp(name, "java") || !strcmp(name, "javax") ||
+         rs_packer_exception(j, name) || rs_packer_exception(j, type) ||
+         naming_exception(type) || diagnostic_arities(type) || sql_error_type(type) ||
+         util_error_arity(type) >= 0;
+}
+
+/* A single clause for an exception of a helper needs no choice. */
 static int several_catches(Java *j) {
   Lexer look = j->l;
   lex_next(&look);
@@ -113,7 +135,7 @@ static int several_catches(Java *j) {
     depth -= token_is(&look, "}");
     lex_next(&look);
   } while (depth && look.token.kind != TOK_END);
-  return token_is(&look, "catch");
+  return token_is(&look, "catch") || !helper_error(j, import, name);
 }
 
 static const char *caught_test(Java *j, const char *error, const char *name) {
@@ -130,7 +152,8 @@ static const char *caught_test(Java *j, const char *error, const char *name) {
 
 static void catch_clauses(Java *j) {
   const char *error = format(j, "$error%u", ++j->serial);
-  write_word(j, format(j, "catch (%s: any) {", error));
+  j->throwables = j->error_text = j->catches = 1;
+  write_word(j, format(j, "catch (%s: any) { %s = $caught(%s);", error, error, error));
   do {
     const char *test = "", *name;
     int types = 0;
