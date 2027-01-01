@@ -44,8 +44,9 @@ static const char *trimmed(Java *j, size_t start, size_t end) {
 /* Whether the output TEXT can be evaluated twice, or earlier: it calls and changes
  * nothing. */
 static int pure_text(const char *text) {
-  static const char *const safe[] = {"$miss",      "$miss2",   "$javaI32", "$javaF32",
-                                     "$javaMul32", "$longInt", "Number"};
+  static const char *const safe[] = {
+      "$miss",  "$miss2", "$javaI32",   "$javaF32",  "$javaMul32", "$longInt",
+      "Number", "$unbox", "$unboxLong", "$boxFloat", "$boxDouble", "$boxLong"};
   static const char *const math[] = {"min",  "max",   "abs",   "floor", "ceil",
                                      "sqrt", "trunc", "round", "sign"};
   if (strlen(text) > 160) {
@@ -234,13 +235,23 @@ static void step_place(Java *j, size_t start, const Element *element, const char
   const char *boxed = unboxed_kind(j, kind), *plain = boxed ? boxed : kind;
   int unused = step_statement(j, start, before);
   Place place = place_of(j, element, trimmed(j, start, j->length), kind);
-  const char *read = boxed ? format(j, "(%s ?? $null())", place.read) : place.read;
-  j->boxes |= boxed != NULL;
+  const char *read = place.read, *made = "", *end = "";
+  if (boxed) {
+    const char *before, *after;
+    box_reader(j, kind, &before, &after);
+    read = format(j, "%s%s%s", before, read, after);
+    made = object_kind(j, kind) ? box_maker(j, kind) : "";
+    end = *made ? ")" : "";
+  }
   j->length = start;
   if (unused || before || integral(plain)) {
-    const char *now = stepped(j, read, plain, op);
+    const char *now = format(j, "%s%s%s", made, stepped(j, read, plain, op), end);
     const char *set = format(j, "%s = %s", place.write, now);
-    if (!unused && !before) {
+    if (!unused && !before && *made) {
+      set = format(
+          j, "%s(%s)%s", made,
+          stepped(j, format(j, "$unbox(%s)", set), plain, *op == '+' ? "-" : "+"), end);
+    } else if (!unused && !before) {
       /* The old value comes back from the new one without a variable. */
       set = stepped(j, format(j, "(%s)", set), plain, *op == '+' ? "-" : "+");
     }
@@ -248,8 +259,9 @@ static void step_place(Java *j, size_t start, const Element *element, const char
                          place.before, set, place.after));
     return;
   }
-  const char *body = format(j, "{ const $v = %s; %s = %s; return $v; }", read,
-                            place.write, stepped(j, "$v", plain, op));
+  const char *body =
+      format(j, "{ const $v = %s; %s = %s%s%s; return %s$v%s; }", read, place.write,
+             made, stepped(j, "$v", plain, op), end, made, end);
   write_word(j, *place.before ? format(j, "%s%s%s", place.before, body, place.after)
                               : format(j, "(() => %s)()", body));
 }

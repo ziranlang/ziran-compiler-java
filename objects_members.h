@@ -11,10 +11,7 @@ static const char compare_support[] =
 
 static const char *comparable_member(Java *j, size_t start, const char *kind,
                                      const char *name) {
-  const Name *parameter = type_variable(j, kind);
-  const char *bound = parameter ? parameter->type : kind;
-  if (strcmp(name, "compareTo") || !token_is(&j->l, "(") || !bound ||
-      !comparable_kind(j, bound)) {
+  if (strcmp(name, "compareTo") || !token_is(&j->l, "(") || !comparable_kind(j, kind)) {
     return NULL;
   }
   next(j);
@@ -39,20 +36,8 @@ static const char *object_member(Java *j, size_t start, const char *kind,
   if (!token_is(&j->l, "(") || (call == 3 && strcmp(name, "toString"))) {
     return NULL;
   }
-  if (call == 3 && holds_reals(j, kind)) {
-    next(j);
-    if (take(j, ")")) {
-      number_text(j, start, kind);
-    } else { /* Array.toString(separator) */
-      write_word(j, ",");
-      expression(j, "String");
-      expect(j, ")");
-      text_function(j, kind);
-      wrap(j, start, format(j, "$joinedText('%s',", kind), ")");
-    }
-    return "String";
-  }
-  if (strcmp(kind, "Object") && !type_variable(j, kind)) {
+  if (strcmp(kind, "Object") && !type_variable(j, kind) && !unboxed_kind(j, kind) &&
+      !number_class(j, kind)) {
     const Name *class = class_of(j, kind);
     if (class ? find_member(j, kind, name, 1) != NULL : !error_kind(j, kind)) {
       return NULL;

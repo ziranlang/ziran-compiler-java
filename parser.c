@@ -224,7 +224,9 @@ typedef struct Java {
   int network_values;
   int priority;
   int management;
-  int wrappers, box_values, object_boxes, kind_text, array_functions;
+  int wrappers, kind_text, array_functions;
+  struct Arms *arms;
+  size_t whole;    /* After the start of the expression that has the type EXPECTED. */
   int open_lambda; /* No type but the lambda itself shows what the next lambda gives. */
   int futures;
   int synchronizers;
@@ -2088,8 +2090,7 @@ static const char *mapped_type(Java *j, const char *base) {
     return "$JavaCharSequence";
   }
   if (!strcmp(base, "Number") && !lookup(j->declared_types, base)) {
-    use_wrappers(j);
-    return "$PrimitiveBox";
+    return "any";
   }
   if (comparable_kind(j, base)) {
     return "any";
@@ -2347,6 +2348,7 @@ static const char *written_parameters(Java *j, const char *name, int declaration
           bound = parameterized(j, bound, 0);
         }
         parameter->type = bound;
+        declare(j, &parameter->interfaces, bound, NULL, 0);
         if (!comparable_kind(j, bound)) {
           arg = format(j, "%s extends %s", arg, mapped_type(j, bound));
         }
@@ -2354,6 +2356,7 @@ static const char *written_parameters(Java *j, const char *name, int declaration
           reference(j, 0);
           const char *other = identifier(j);
           other = token_is(&j->l, "<") ? parameterized(j, other, 0) : other;
+          declare(j, &parameter->interfaces, other, NULL, 0);
           if (!comparable_kind(j, other)) {
             arg = format(j, strstr(arg, " extends ") ? "%s & %s" : "%s extends %s", arg,
                          mapped_type(j, other));
@@ -2517,6 +2520,8 @@ static int modifiers(Java *j) {
 static void block(Java *j);
 
 static int null_branch(Java *j);
+static void statement(Java *j);
+static const char *switch_value(Java *j, size_t start);
 
 static int argument_list(Java *j, const char *first) {
   int count = 0;
@@ -2695,6 +2700,8 @@ static Name *own_field(Name *members, const char *name) {
   return field && !field->is_method ? field : NULL;
 }
 
+static void move_arms(Java *j, size_t from, size_t added);
+
 static void wrap(Java *j, size_t start, const char *prefix, const char *suffix) {
   size_t n = strlen(prefix), end = j->length;
   j->helpers += start ? 0 : n;
@@ -2704,6 +2711,7 @@ static void wrap(Java *j, size_t start, const char *prefix, const char *suffix) 
   j->normalized = normalized;
   memmove(j->buffer + start + n, j->buffer + start, end - start);
   memcpy(j->buffer + start, prefix, n);
+  move_arms(j, start, n);
   for (SourcePosition *p = normalized ? normalized->arena->positions : NULL;
        p && p->generated == normalized && p->offset >= start; p = p->previous) {
     p->offset += n;
@@ -2747,7 +2755,15 @@ static void convert(Java *j, size_t start, const char *target, const char *from)
   }
   const char *number = target ? number_box(j, target, from) : NULL;
   if (number) {
-    wrap(j, start, format(j, "$boxNumber('%s',", number), ")");
+    if (strcmp(unboxed_kind(j, number), from)) {
+      convert(j, start, unboxed_kind(j, number), from);
+    }
+    wrap(j, start, box_maker(j, number), ")");
+    return;
+  }
+  if (target && !*from && object_kind(j, target)) {
+    j->boxes |= 1;
+    wrap(j, start, format(j, "$boxNumber('%s',", target), ")");
     return;
   }
   /* Graphics callback results can be null. Keep their Java reference value
@@ -2810,21 +2826,6 @@ static const char *storage_type(Java *j, const char *kind);
 
 static const char *operation_with_range(Java *j, int minimum, int *bounded);
 
-/* Java writes a float with the fewest digits that read back as the same float. */
-static const char float_support[] =
-    "function "
-    "$floatText(x:number):string{if(Number.isInteger(x)&&x!==0&&Math.abs(x)<1e7)"
-    "return x+'.0';if(!Number.isFinite(x)||x===0)return $builderDecimal(x);"
-    "for(let p=2;p<9;p++){const e=x.toExponential(p-1);const v=Number(e);"
-    "if($javaF32(v)!==x)continue;"
-    /* Halfway between two such numbers, the even digit is the one of Java. */
-    "const k=p-1-Number(e.substring(e.indexOf('e')+1));"
-    "const t=Math.abs(k<0?x/10**-k:x*10**k),low=Math.floor(t);"
-    "if(t-low===0.5&&low%2===0){const w=(x<0?-1:1)*Number(low+'e'+-k);"
-    "if($javaF32(w)===x)return $builderDecimal(w);}"
-    "return $builderDecimal(v);}"
-    "return $builderDecimal(Number(x.toPrecision(9)));}";
-
 /* The function that a numeric kind needs to become text, with its parenthesis. */
 static const char *text_function(Java *j, const char *kind) {
   int direct;
@@ -2833,29 +2834,16 @@ static const char *text_function(Java *j, const char *kind) {
     j->error_text = 1;
     return "$errorText(";
   }
-  const char *boxed = unboxed_kind(j, kind);
-  if (boxed && strcmp(boxed, "boolean") &&
-      (!integral(boxed) || !strcmp(boxed, "char")) && strcmp(boxed, "long")) {
-    text_function(j, boxed);
-    j->boxes |= !strcmp(boxed, "char") ? 2 : !strcmp(boxed, "float") ? 4 : 8;
-    return !strcmp(boxed, "float") ? "$floatBoxText(" : format(j, "$%sText(", boxed);
-  }
   if (!strcmp(kind, "char")) {
     return "String.fromCharCode(";
   }
   if (!strcmp(kind, "float")) {
-    j->builders = j->float_text = 1;
-    j->numeric |= 1;
+    j->boxes |= 1;
     return "$floatText(";
   }
   if (!strcmp(kind, "double")) {
-    j->builders = 1;
+    j->boxes |= 1;
     return "$builderDecimal(";
-  }
-  if (holds_reals(j, kind)) {
-    j->kind_text = j->builders = j->float_text = 1;
-    j->numeric |= 1;
-    return format(j, "$kindText('%s',", kind);
   }
   return NULL;
 }
@@ -3069,6 +3057,24 @@ static void library_argument(Java *j, Name *method, const char *parameter, size_
 #include "storage_names.h"
 #include "objects_members.h"
 
+/* The arguments of the method that the functional interface KIND has. */
+static void function_arguments(Java *j, const char *kind) {
+  const Name *method = functional_method(j, kind);
+  expect(j, "(");
+  write_word(j, "(");
+  for (const Name *p = method ? method->arguments : NULL; !token_is(&j->l, ")");
+       p = p ? p->next : NULL) {
+    if (!null_branch(j)) {
+      expression(j, p ? p->type : NULL);
+    }
+    if (take(j, ",")) {
+      write_word(j, ",");
+    }
+  }
+  expect(j, ")");
+  write_word(j, ")");
+}
+
 static const char *member_call(Java *j, Name *method, int imported) {
   size_t start = j->length;
   Name *typed = method;
@@ -3183,7 +3189,7 @@ static const char *type_test(Java *j, const char *name) {
     if (!strcmp(name, "Boolean")) {
       return "typeof value === 'boolean'";
     }
-    j->object_boxes = 1;
+    j->boxes |= 1;
     return format(j, "$boxIs('%s',value)", name);
   }
   if (!strcmp(name, "CharSequence") && !lookup(j->declared_types, name)) {
@@ -4384,17 +4390,12 @@ static const char *operand(Java *j, int *bounded) {
          * Java itself does not check a cast to a type parameter. */
         wrap(j, start, "(", format(j, "as any as %s)", mapped_type(j, cast)));
       } else if (number_class(j, cast) && any_kind(j, from)) {
-        j->object_boxes = 1;
-        use_wrappers(j);
-        wrap(j, start,
-             "((value: any): any => { if (value !== null && !$boxIs('Number', value)) "
-             "throw new Error('ClassCastException'); return $asNumber(value); })(",
-             ")");
+        cast_box(j, start, cast);
       } else if (unboxed_kind(j, cast) && !unboxed_kind(j, from)) {
         if (plain_kind(from)) {
-          convert(j, start, unboxed_kind(j, cast), from);
+          convert(j, start, cast, from);
         } else {
-          unbox_object(j, start, cast);
+          cast_box(j, start, cast);
         }
       } else if (cast[strlen(cast) - 1] == ']' || strchr(cast, '<') ||
                  !strcmp(from, cast)) {
@@ -4420,7 +4421,7 @@ static const char *operand(Java *j, int *bounded) {
       int in_range;
       const char *from = operation_with_range(j, 14, &in_range);
       if (any_kind(j, from)) {
-        unbox_object(j, start, boxed(cast));
+        cast_box(j, start, boxed(cast));
         from = boxed(cast);
       }
       /* For validated readings the ordinary integer conversion already
@@ -4494,7 +4495,7 @@ static const char *operand(Java *j, int *bounded) {
     return !strcmp(t.text, "!") ? "boolean" : kind;
   } else if (take(j, "switch")) {
     write_word(j, "(() => {");
-    switch_body(j, 1);
+    kind = switch_value(j, t.start);
     write_word(j, "})()");
   } else if (token_is(&j->l, "new") && (throwable = throwable_constructor(j))) {
     construct_throwable(j, throwable);
@@ -4976,9 +4977,11 @@ static const char *operand(Java *j, int *bounded) {
           continue;
         }
         write_word(j, format(j, ".%s", name));
-        arguments(j);
         if (!strcmp(name, fn->method)) {
+          function_arguments(j, kind);
           kind = fn_arg(j, kind, fn->result);
+        } else {
+          arguments(j);
         }
         continue;
       }
@@ -5045,11 +5048,16 @@ static const char *operand(Java *j, int *bounded) {
         kind = "void";
         continue;
       }
+      kind = instance ? bound_with(j, kind, name) : kind;
       if ((!strcmp(kind, "$jdkBoxFloat") || !strcmp(kind, "$jdkBoxInt") ||
-           (!strcmp(kind, "Number") && !lookup(j->declared_types, kind))) &&
+           number_class(j, kind)) &&
           strlen(name) > 5 && !strcmp(name + strlen(name) - 5, "Value") &&
           take(j, "(")) {
         expect(j, ")");
+        if (number_class(j, kind)) {
+          j->boxes |= 1;
+          wrap(j, primary_start, "$asNumber(", ")");
+        }
         write_word(j, format(j, ".%s()", name));
         kind = piece(j, name, strlen(name) - 5);
         continue;
@@ -5492,29 +5500,7 @@ static int null_branch(Java *j) {
   return 1;
 }
 
-/* Numeric branches of a conditional expression have one promoted type. */
-static const char *conditional_kind(Java *j, const char *yes, const char *no,
-                                    const size_t ends[3]) {
-  if (!strcmp(yes, no)) {
-    return yes;
-  }
-  /* A number that is a character too makes no int of the other branch. */
-  for (int i = 0; i < 2; i++) {
-    const char *part = j->buffer + ends[i];
-    char *end;
-    if (!strcmp(i ? yes : no, "char") && !strcmp(i ? no : yes, "int")) {
-      part += strspn(part, " ?:");
-      long value = strtol(part, &end, 10);
-      end += strspn(end, " :");
-      return end > part && end >= j->buffer + ends[i + 1] && value >= 0 &&
-                     value <= 65535
-                 ? "char"
-                 : "int";
-    }
-  }
-  int a = numeric_rank(yes), b = numeric_rank(no);
-  return !a || !b ? "" : a < 4 && b < 4 ? "" : a > b ? yes : no;
-}
+#include "branches.h"
 
 static const char unit_support[] =
     "const $charAt=(s:string,i:number):number=>{if(!(i>=0&&i<s.length))throw new "
@@ -5568,8 +5554,11 @@ static int compound_assignment(Java *j, size_t start, const char *kind,
   next(j);
   size_t result = j->length;
   if (!text) {
-    j->boxes |= boxed != NULL;
-    write_word(j, boxed ? format(j, "(%s ?? $null())", target) : target);
+    size_t at = j->length;
+    write_word(j, target);
+    if (boxed) {
+      unbox(j, at, written);
+    }
   }
   size_t operator_at = j->length;
   if (!text) {
@@ -5630,6 +5619,9 @@ static int compound_assignment(Java *j, size_t start, const char *kind,
     }
     convert(j, result, kind, "double");
   }
+  if (boxed && object_kind(j, written)) {
+    convert(j, result, written, kind);
+  }
   return end_place(j, place);
 }
 
@@ -5683,23 +5675,14 @@ static const char *operation_with_range(Java *j, int minimum, int *bounded) {
     if (take(j, "?")) {
       write_word(j, "?");
       size_t first = j->length;
-      const char *yes = null_branch(j) ? NULL : operation(j, 2);
+      const char *yes = null_branch(j) ? "null" : operation(j, 2);
       size_t middle = j->length;
       expect(j, ":");
       write_word(j, ":");
       size_t second = j->length;
-      const char *no = null_branch(j) ? NULL : operation(j, 3);
-      size_t ends[] = {first, second, j->length};
-      left = yes && no ? conditional_kind(j, yes, no, ends) : yes ? yes : no ? no : "";
-      if (floating(left) && big_longs(j)) {
-        if (no && !strcmp(no, "long")) {
-          wrap(j, second, "Number(", ")");
-        }
-        if (yes && !strcmp(yes, "long")) {
-          wrap(j, middle, ")", "");
-          wrap(j, first, "Number(", "");
-        }
-      }
+      const char *no = null_branch(j) ? "null" : operation(j, 3);
+      Arm other = {second, j->length, no, NULL}, one = {first, middle, yes, &other};
+      left = settle_arms(j, &one);
       continue;
     }
     if (level == 2 && strcmp(op, "=") && compound_assignment(j, start, left, element)) {
@@ -5733,6 +5716,9 @@ static const char *operation_with_range(Java *j, int minimum, int *bounded) {
       j->expected = level == 2 && !strcmp(op, "=") && *left ? left : expected;
       right = operation(j, level == 2 ? level : level + 1);
       j->expected = expected;
+    }
+    if (level == 2 && strcmp(op, "=") && holds_box(j, right)) {
+      right = unbox(j, rhs, right);
     }
     if (level != 2 && (holds_box(j, left) || holds_box(j, right)) &&
         !(!strcmp(op, "+") && (!strcmp(left, "String") || !strcmp(right, "String"))) &&
@@ -5967,6 +5953,7 @@ static void expression(Java *j, const char *target) {
   size_t start = j->length;
   const char *expected = j->expected;
   j->expected = target;
+  j->whole = j->l.token.start + 1;
   const char *from = operation(j, 2);
   j->expected = expected;
   if (target && token_is(&j->l, ":") && after(j, ":")) {
@@ -5995,8 +5982,6 @@ static void expression(Java *j, const char *target) {
   convert(j, start, target, from);
 }
 
-static void statement(Java *j);
-
 static int enhanced_for(Java *j) {
   Lexer look = j->l;
   token_take(&look, "final");
@@ -6018,7 +6003,15 @@ static void switch_body(Java *j, int as_expression) {
   Name *scope = j->locals;
   write_word(j, "switch (");
   expect(j, "(");
-  Name *selector = class_of(j, operation(j, 2));
+  size_t at = j->length;
+  const char *selected = operation(j, 2);
+  Name *selector = class_of(j, selected);
+  if (holds_box(j, selected)) {
+    unbox(j, at, selected);
+  } else if (!strcmp(selected, "String") || (selector && selector->is_enum)) {
+    j->boxes |= 1;
+    wrap(j, at, "(", ") ?? $null()");
+  }
   expect(j, ")");
   write_word(j, ")");
   expect(j, "{");
@@ -6075,25 +6068,23 @@ static void switch_body(Java *j, int as_expression) {
       expect(j, ":");
     }
     write_word(j, ":");
-    if (as_expression && token_is(&j->l, "{")) {
-      j->in_switch++;
-      block(j);
-      j->in_switch--;
-    } else if (!as_expression && arrow) {
+    if (as_expression && arrow) {
+      switch_arm(j);
+    } else if (arrow) {
       statement(j);
       write_word(j, "break;");
     } else if (as_expression) {
-      if (!arrow) {
-        expect(j, "yield");
+      j->in_switch++;
+      while (!token_is(&j->l, "case") && !token_is(&j->l, "default") &&
+             !token_is(&j->l, "}")) {
+        statement(j);
       }
-      write_word(j, "return");
-      expression(j, NULL);
-      expect(j, ";");
-      write_word(j, ";");
+      j->in_switch--;
     }
   }
   if (as_expression && !has_default) {
-    error(j, "switch expression requires a default arm");
+    /* The compiler of Java has seen that the cases cover every value. */
+    write_word(j, "default: throw new Error('MatchException');");
   }
   write_word(j, "}");
   j->locals = scope;
@@ -6176,28 +6167,35 @@ static void statement_body(Java *j) {
       expect(j, ")");
       Name *class = class_of(j, iterated);
       Name *iterator = class ? find_member(j, iterated, "iterator", 1) : NULL;
-      if (!strcmp(kind, "var")) {
-        size_t n = strlen(iterated);
-        Name *next = iterator ? find_member(j, iterator->type, "next", 1) : NULL;
-        kind = next                          ? next->type
-               : n && iterated[n - 1] == ']' ? piece(j, iterated, n - 2)
-                                             : kind;
-      }
+      size_t n = strlen(iterated), end = j->length;
+      Name *next = iterator ? find_member(j, iterator->type, "next", 1) : NULL;
+      const char *element = next                          ? next->type
+                            : n && iterated[n - 1] == ']' ? piece(j, iterated, n - 2)
+                                                          : "";
+      kind = strcmp(kind, "var") || !*element ? kind : element;
+      unsigned serial = ++j->serial;
+      const char *taken =
+          format(j, iterator ? "$each%u.next() as any" : "$each%u", serial);
+      write_word(j, taken);
+      convert(j, end, kind, element);
+      const char *value = trimmed(j, end, j->length);
+      j->length = end;
       const char *local = declare_local(j, key, kind);
+      const char *typed =
+          strcmp(kind, "var") ? format(j, ": %s", storage_type(j, kind)) : "";
+      int changed = strcmp(value, taken) != 0;
       if (iterator) {
-        unsigned serial = ++j->serial;
-        const char *typed =
-            strcmp(kind, "var") ? format(j, ": %s", storage_type(j, kind)) : "";
         wrap(j, at, format(j, "const $each%u = (", serial),
-             format(j,
-                    ").iterator(); $each%u.hasNext();) { let %s%s = $each%u.next() as "
-                    "any;",
-                    serial, local, typed, serial));
+             format(j, ").iterator(); $each%u.hasNext();) { let %s%s = %s;", serial,
+                    local, typed, value));
+      } else if (changed) {
+        wrap(j, at, format(j, "const $each%u of ", serial),
+             format(j, ") { let %s%s = %s;", local, typed, value));
       } else {
         wrap(j, at, format(j, "let %s of ", local), ")");
       }
       statement(j);
-      if (iterator) {
+      if (iterator || changed) {
         write_word(j, "}");
       }
       j->locals = scope;
@@ -6246,7 +6244,11 @@ static void statement_body(Java *j) {
     }
     return;
   }
-  if (take(j, "return") || (j->in_switch && take(j, "yield"))) {
+  if (j->in_switch && j->arms && token_is(&j->l, "yield") && !after(j, "=") &&
+      !after(j, ".")) {
+    next(j);
+    yield_arm(j);
+  } else if (take(j, "return")) {
     write_word(j, "return");
     if (token_is(&j->l, ";") && j->in_constructor) {
       write_word(j, "this");
@@ -8224,36 +8226,11 @@ static Node *java_parse(Frontend *frontend, Source *source, const char **files,
          "");
   }
   if (j.long_calls) {
-    j.box_values = 1;
+    j.wrappers = 1;
     wrap(&j, 0, long_call_support, "");
   }
   if (j.longs || j.math_calls || j.atomics || j.long_calls || j.buffers || j.logging) {
     wrap(&j, 0, big_longs(&j) ? big_long_support : long_support, "");
-  }
-  if (j.boxes) {
-    wrap(&j, 0, box_support, "");
-    wrap(&j, 0, big_longs(&j) ? "type $Long=any;" : "type $Long=number|null;", "");
-  }
-  if (j.boxes & 2) {
-    wrap(&j, 0,
-         "function $charText(x:$Character):string{return x===null?'null':"
-         "String.fromCharCode(x);}",
-         "");
-  }
-  if (j.boxes & 4) {
-    wrap(&j, 0,
-         "function $floatBoxText(x:$Float):string{return x===null?'null':"
-         "$floatText(x);}",
-         "");
-  }
-  if (j.boxes & 8) {
-    wrap(&j, 0,
-         "function $doubleText(x:$Double):string{return x===null?'null':"
-         "$builderDecimal(x);}",
-         "");
-  }
-  if (j.float_text || j.wrappers || j.box_values) {
-    wrap(&j, 0, float_support, "");
   }
   if (j.elements) {
     wrap(&j, 0, element_support, "");
@@ -8594,20 +8571,21 @@ static Node *java_parse(Frontend *frontend, Source *source, const char **files,
   if (j.network_values) {
     wrap(&j, 0, network_support(&j), "");
   }
-  if (j.wrappers || j.box_values) {
-    wrap(&j, 0, box_values, "");
-  }
   if (j.array_functions) {
     wrap(&j, 0, array_function_support, "");
   }
   if (j.kind_text) {
     wrap(&j, 0, kind_text_support, "");
   }
-  if (j.object_boxes) {
-    wrap(&j, 0, object_box_support, "");
+  if (j.boxes) {
+    wrap(&j, 0, box_support, "");
   }
-  if (j.wrappers) {
-    wrap(&j, 0, wrapper_support, "");
+  if (j.boxes || j.wrappers || j.kind_text || j.builders || j.streams || j.logging ||
+      j.vectors) {
+    wrap(&j, 0,
+         format(&j, "import {%s} from \"%s/src/compiler/frontends/java/boxes.ts\"; ",
+                box_imports, frontend->compiler_root),
+         "");
   }
   if (j.futures) {
     wrap(&j, 0, future_support, "");

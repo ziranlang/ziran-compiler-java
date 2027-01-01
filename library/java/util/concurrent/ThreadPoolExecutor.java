@@ -189,6 +189,9 @@ public class ThreadPoolExecutor extends AbstractExecutorService {
     for (Worker worker : workers) worker.thread.interrupt();
     List<Runnable> left = new ArrayList<>();
     queue.drainTo(left);
+    for (Runnable each : queue.toArray(new Runnable[0])) { // A DelayQueue gives only what is due.
+      if (queue.remove(each)) left.add(each);
+    }
     finish();
     return left;
   }

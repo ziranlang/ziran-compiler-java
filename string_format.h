@@ -21,11 +21,11 @@ static const char *format_arguments(Java *j, int more) {
     if (object) {
       unbox(j, start, kind);
     }
-    const char *plain = unboxed_kind(j, object ? object : kind);
+    /* A box tells its class itself. */
+    const char *plain = object_kind(j, object ? object : kind)
+                            ? "Object"
+                            : unboxed_kind(j, object ? object : kind);
     plain = plain ? plain : kind;
-    if (holds_reals(j, kind)) {
-      number_text(j, start, kind);
-    }
     const char *letter = "o";
     for (size_t i = 0; i < sizeof format_kinds / sizeof *format_kinds; i++) {
       if (!strcmp(plain, format_kinds[i][0])) {
@@ -43,8 +43,7 @@ static const char *format_arguments(Java *j, int more) {
   }
   expect(j, ")");
   write_word(j, format(j, "],'%s')", kinds));
-  j->formats = j->builders = j->float_text = 1;
-  j->numeric |= 1;
+  j->formats = j->builders = 1;
   return "String";
 }
 

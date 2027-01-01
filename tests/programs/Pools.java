@@ -121,7 +121,11 @@ public class Pools {
     }, 0, 2, TimeUnit.MILLISECONDS);
     three.await();
     System.out.println(ticking.cancel(false) + " " + ticking.isCancelled() + (ticks.get() >= 3));
-    System.out.println(timer.shutdownNow().size() + " " + timer.isShutdown());
+    timer.shutdownNow();
+    ScheduledExecutorService idle = Executors.newSingleThreadScheduledExecutor();
+    idle.schedule(() -> order.add("never"), 1, TimeUnit.HOURS);
+    idle.schedule(() -> order.add("never"), 2, TimeUnit.HOURS);
+    System.out.println(idle.shutdownNow().size() + " " + idle.isShutdown() + timer.isShutdown());
   }
 
   static void waiting() throws Exception {

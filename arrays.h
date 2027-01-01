@@ -63,12 +63,8 @@ static const char *array_call(Java *j) {
       expression(j, NULL);
     } else {
       size_t n = strcspn(kind, "[");
-      const char *list = boxed(piece(j, kind, n));
-      for (const char *p = kind + n; *p; p += 2) {
-        list = format(j, "List<%s>", list);
-      }
-      text_function(j, "List<Double>");
-      wrap(j, first, format(j, "$kindText('%s',", list), ")");
+      j->kind_text = 1;
+      wrap(j, first, format(j, "$kindText('%s',", boxed(piece(j, kind, n))), ")");
     }
     expect(j, ")");
     j->objects |= equal;
@@ -142,11 +138,6 @@ static const char *array_call(Java *j) {
   int numbers = !strcmp(element, "double") || !strcmp(element, "float"),
       plain = numbers || !strcmp(element, "String") || numeric_rank(element) ||
               !strcmp(element, "boolean") || !strcmp(element, "char");
-  if (i == 11 && count == 1 && unboxed_kind(j, element) && text_function(j, element)) {
-    expect(j, ")");
-    number_text(j, start, format(j, "List<%s>", element));
-    return "String";
-  }
   const char *objects =
       (!plain || ordered || (i == 11 && numbers)) && uses_library(j)
           ? declare_qualified(j, "java.util.ObjectArrays", "ObjectArrays")

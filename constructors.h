@@ -47,12 +47,12 @@ static size_t open_bracket(Java *j, size_t at) {
 }
 
 /* Whether an argument of a constructor can need another form than it has. */
-static int changes_arguments(Java *j, const Name *class) {
-  for (Name *n = lookup(class->members, "new"); n; n = lookup(n->next, "new")) {
+static int changes_arguments(Java *j, Name *class) {
+  for (Name *n = lookup(members_of(j, class), "new"); n; n = lookup(n->next, "new")) {
     for (const Name *p = n->arguments; p; p = p->next) {
       Name *of = class_of(j, p->type);
-      if (!strcmp(p->type, "Number") || any_kind(j, p->type) ||
-          (floating(p->type) && big_longs(j)) ||
+      if (number_class(j, p->type) || any_kind(j, p->type) ||
+          holds_number(j, p->type) || lookup(class->parameters, p->type) ||
           (j->libraries && of && !of->prefix && of->home)) {
         return 1;
       }
@@ -282,8 +282,10 @@ static void constructor_prologue(Java *j) {
   } else if (base && !base->prefix && !token_is(&j->l, "this") &&
              (base->outer || (shared_arity(base) && token_is(&j->l, "super")))) {
     base_constructor(j);
-  } else if (base && (base->encloser || (base->prefix && token_is(&j->l, "super") &&
-                                         crosses_constructor(j, base)))) {
+  } else if (base &&
+             (base->encloser || (token_is(&j->l, "super") &&
+                                 (changes_arguments(j, base) ||
+                                  (base->prefix && crosses_constructor(j, base)))))) {
     base_constructor(j);
 
   } else if (!class->base && token_is(&j->l, "super") && after(j, "(")) {

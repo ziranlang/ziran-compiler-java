@@ -188,17 +188,8 @@ static int pattern_switch(Java *j, int as_expression) {
     if (!as_expression) {
       statement(j);
       write_word(j, "break;");
-    } else if (token_is(&j->l, "{")) {
-      j->in_switch++;
-      block(j);
-      j->in_switch--;
-    } else if (token_is(&j->l, "throw")) {
-      statement(j);
     } else {
-      write_word(j, "return");
-      expression(j, NULL);
-      expect(j, ";");
-      write_word(j, ";");
+      switch_arm(j);
     }
     write_word(j, "}");
     j->locals = scope;

@@ -113,7 +113,7 @@ static const char *goal_type(Java *j, const ExerciseGoal *g) {
   for (int i = 0; i < 2 && g->type[i]; i++) {
     const char *type = g->type[i];
     if (!strcmp(type, "double")) {
-      j->box_values = j->builders = 1;
+      j->wrappers = j->builders = 1;
     } else if (!strcmp(type, "Duration")) {
       j->calendar |= 1;
       j->amounts = j->throwables = 1;

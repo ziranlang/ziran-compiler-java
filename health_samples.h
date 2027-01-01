@@ -64,7 +64,7 @@ static const char *health_sample_type(Java *j, const HealthSample *s) {
   if (s->unit) {
     health_unit_type(j, health_unit(j, goal_parameter(j, s->unit)));
   } else if (s->signature[0] == 'D') {
-    j->box_values = j->builders = 1;
+    j->wrappers = j->builders = 1;
   }
   return format(j, "$Health%s", s->name);
 }

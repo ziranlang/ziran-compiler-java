@@ -1200,43 +1200,6 @@ static int shown_by_lambda(Java *j, Name *method, int count) {
   return functions;
 }
 
-/* Whether argument INDEX of METHOD keeps the class of a number. A collection of Floats
- * holds plain numbers, which a search in it must get too, though its parameter is an
- * Object. */
-static int keeps_class(Java *j, Name *method, const char *receiver, int index,
-                       const char *parameter) {
-  if (!any_kind(j, parameter)) {
-    return 1;
-  }
-  int values = kind_argument(j, receiver, 1) && strstr(method->name, "Value") != NULL;
-  const char *held = kind_argument(j, receiver, values);
-  int holds_any = held && any_kind(j, held);
-  if (method->declaring->prefix) {
-    return !held || holds_any || method->is_static ||
-           !any_kind(j, method->original
-                            ? parameter_kind(j, method->original, index, index + 1)
-                            : "Object");
-  }
-  const Name *declared = method->original ? method->original : method;
-  const Name *p = declared->arguments;
-  for (int i = 0; p && p->next && i < index; i++) {
-    p = p->next;
-  }
-  return !shipped_kind(j, method->declaring->name) || !p || !p->type ||
-         strncmp(p->type, "Object", 6) || holds_any || (!held && !method->is_static);
-}
-
-/* Whether the variable of METHOD extends one of its class that stands for Object, as
- * in <T extends K> get(T key). */
-static int bound_to_any(Java *j, const char *receiver, const Name *method,
-                        const Name *variable) {
-  const Name *declared = method->original ? method->original : method;
-  variable = lookup(declared->parameters, variable->name);
-  return variable && variable->type &&
-         lookup(method->declaring->parameters, variable->type) &&
-         any_kind(j, with_arguments(j, method->declaring, receiver, variable->type));
-}
-
 /* Whether the lambda without parameters that starts here gives a value, or -1. */
 static int lambda_gives(Java *j) {
   Java trial = *j;
@@ -1428,41 +1391,26 @@ static const char *typed_call(Java *j, const char *receiver, const char *name,
       kinds[i] = unboxed_kind(j, kinds[i]) ? unboxed_kind(j, kinds[i]) : kinds[i];
     }
     const Name *variable = lookup(best->parameters, parameter);
-    const char *wanted = NULL;
-    if (variable) {
-      /* Arguments of several classes make the collection one of any object. */
-      const char *none[] = {NULL, NULL};
-      const char *made = lambda_kind(j, best, kinds, count, parameter, none);
-      wanted = placed ? argument_of(j, best->type, j->expected, parameter) : NULL;
+    if (variable && placed) {
+      const char *wanted = argument_of(j, best->type, j->expected, parameter);
       if (wanted && functional_object(j, wanted, kinds[i])) {
         wrap(j, ends[i], " as any)", "");
         wrap(j, starts[i], "(", "");
       }
-      parameter = (wanted && !strcmp(wanted, "Object")) || !strcmp(made, "Object") ||
-                          bound_to_any(j, receiver, best, variable)
-                      ? "Object"
-                  : (wanted && !strcmp(wanted, "Number")) || !strcmp(made, "Number")
-                      ? "Number"
-                      : parameter;
     }
+    const char *number = number_box(j, parameter, kinds[i]);
     if (variable && !i && count > 1 && best->declaring->prefix && best->variadic &&
-        !wanted && any_kind(j, parameter) && !number_box(j, parameter, kinds[i])) {
-      wrap(j, ends[i], " as any)", "");
-      wrap(j, starts[i], "(", "");
+        !number) {
+      /* Arguments of several classes make the collection one of any object. */
+      const char *none[] = {NULL, NULL};
+      if (any_kind(j, lambda_kind(j, best, kinds, count, parameter, none))) {
+        wrap(j, ends[i], " as any)", "");
+        wrap(j, starts[i], "(", "");
+      }
     }
-    const char *pair = NULL;
-    if (takes_pairs(j, best)) {
-      const Name *v = i % 2 ? best->parameters->next : best->parameters;
-      pair = placed ? argument_of(j, best->type, j->expected, v->name) : NULL;
-      pair = pair ? pair : pair_argument(j, kinds, count, i % 2);
-    }
-    const char *number = keeps_class(j, best, receiver, i, parameter) ||
-                                 (pair && !strcmp(pair, "Object"))
-                             ? number_box(j, parameter, kinds[i])
-                             : NULL;
     if (number) {
       wrap(j, ends[i], ")", "");
-      wrap(j, starts[i], format(j, "$boxNumber('%s',", number), "");
+      wrap(j, starts[i], box_maker(j, number), "");
     }
     if (floating(parameter) && !strcmp(kinds[i], "long") && big_longs(j)) {
       wrap(j, ends[i], ")", "");
@@ -2188,6 +2136,21 @@ static int extends_source(Java *j, Name *class) {
 }
 
 /* A member of a value or type of KIND, or nothing if the class is not known. */
+/* The bound of the type parameter KIND that has the member NAME, or else KIND. */
+static const char *bound_with(Java *j, const char *kind, const char *name) {
+  const Name *variable = type_variable(j, kind);
+  size_t n = strlen(name);
+  const char *found = NULL;
+  for (const Name *b = variable ? variable->interfaces : NULL; b; b = b->next) {
+    if ((number_class(j, b->name) && n > 5 && !strcmp(name + n - 5, "Value")) ||
+        (comparable_kind(j, b->name) && !strcmp(name, "compareTo")) ||
+        (class_of(j, b->name) && find_member(j, b->name, name, token_is(&j->l, "(")))) {
+      found = b->name;
+    }
+  }
+  return found ? found : kind;
+}
+
 static const char *member_access(Java *j, const char *kind, const char *name) {
   int base = !strcmp(kind, "super") && j->descriptor->base;
   if (base) {

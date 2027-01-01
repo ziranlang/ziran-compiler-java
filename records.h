@@ -104,12 +104,13 @@ static void record_methods(Java *j) {
                          "return other instanceof %s",
                          j->owner));
     for (const Name *c = components; c; c = c->next) {
-      const char *plain = unboxed_kind(j, c->type) ? unboxed_kind(j, c->type) : c->type;
-      if (floating(plain)) {
-        j->boxes |= 1;
-        write_word(j, format(j, "&& $boxSame(this.%s, other.%s)", c->base, c->base));
-      } else if (numeric_rank(plain) || !strcmp(plain, "boolean") ||
-                 !strcmp(plain, "String")) {
+      if (floating(c->type)) {
+        j->wrappers = 1;
+        write_word(j, format(j, "&& $boxCompare('Double', this.%s, other.%s) === 0",
+                             c->base, c->base));
+      } else if (numeric_rank(c->type) || !strcmp(c->type, "boolean") ||
+                 !strcmp(c->type, "String") || !strcmp(c->type, "Integer") ||
+                 !strcmp(c->type, "Boolean")) {
         write_word(j, format(j, "&& this.%s === other.%s", c->base, c->base));
       } else {
         j->objects = 1;

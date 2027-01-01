@@ -114,7 +114,7 @@ static const char *java_text_call(Java *j) {
       write_word(j, ",");
       size_t start = j->length;
       const char *type = operation(j, 2);
-      if (!strcmp(op, "valueOf") && (unboxed_kind(j, type) || holds_reals(j, type))) {
+      if (!strcmp(op, "valueOf") && unboxed_kind(j, type)) {
         type = number_text(j, start, type) ? "String" : type;
       }
       if (!count) {
