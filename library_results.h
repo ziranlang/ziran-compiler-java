@@ -14,10 +14,20 @@ static const char library_value_support[] =
     "const c=new T();if(Array.isArray(v)||v instanceof Set)v.forEach((x:any)=>{"
     "c.add(x);});else for(const i=v.iterator();i.hasNext();)c.add(i.next());return "
     "c;}; "
-    "const $javaMap=(T:any,L:any,v:any):any=>{if(v===null||v===undefined)return v;"
+    "const $libraryKeys=(v:any):any[]=>{const a:any[]=[];for(const i=v.__map.keys();"
+    "i.hasNext();)a.push(i.next());return a;}; "
+    "const $libraryMaps=new WeakMap<any,any>(); "
+    "const $javaMap=(T:any,L:any,M:any,v:any):any=>{if(v===null||v===undefined)return "
+    "v;"
+    /* The map of the library itself, unless it holds lists of the library. */
+    "if(!(v instanceof Map)&&!$libraryKeys(v).some((k:any)=>Array.isArray(v.get(k)))){"
+    "let m=$libraryMaps.get(v);if(!m){m=new M();m.store={has:(k:any)=>v.containsKey(k),"
+    "read:(k:any)=>v.get(k),write:(k:any,x:any)=>{v.put(k,x);},drop:(k:any)=>{"
+    "v.remove(k);},clear:()=>{v.clear();},size:()=>v.size(),names:()=>$libraryKeys(v)};"
+    "$libraryMaps.set(v,m);}return m;}"
     "const m=new T(),put=(x:any,k:any):void=>{m.put(k,Array.isArray(x)?$javaItems(L,x)"
-    ":x);};if(v instanceof Map)v.forEach(put);else for(const i=v.__map.keys();"
-    "i.hasNext();){const k=i.next();put(v.get(k),k);}return m;}; "
+    ":x);};if(v instanceof Map)v.forEach(put);else $libraryKeys(v).forEach((k:any)"
+    "=>put(v.get(k),k));return m;}; "
     "const $javaRandom=(v:any):any=>{if(v&&!v.nextInt$$arity0){"
     "v.nextInt$$arity0=()=>v.nextInt();v.nextInt$$arity1=(n:number)=>v.nextInt(n);"
     "v.nextInt$$arity2=(a:number,b:number)=>a+v.nextInt(b-a);}return v;}; ";
@@ -129,12 +139,13 @@ static void library_result(Java *j, size_t start, const char *kind) {
     /* Only such a result needs the classes of java.util. */
     int map = java_kind(j, kind, "Map");
     Name *items = jdk_class(j, map ? "java.util.ArrayList" : "java.util.HashSet"),
-         *table = map ? jdk_class(j, "java.util.HashMap") : NULL;
-    if (items && table) {
+         *table = map ? jdk_class(j, "java.util.HashMap") : NULL,
+         *live = map ? jdk_class(j, "java.util.LibraryMap") : NULL;
+    if (items && table && live) {
       j->library_values = 1;
       wrap(j, start,
-           format(j, "$javaMap(%s,%s,", library_value(j, table),
-                  library_value(j, items)),
+           format(j, "$javaMap(%s,%s,%s,", library_value(j, table),
+                  library_value(j, items), library_value(j, live)),
            ")");
     } else if (items && !map) {
       j->library_values = 1;
