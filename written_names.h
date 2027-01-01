@@ -35,11 +35,12 @@ static int names_alone(Java *j, const char *simple) {
   return 0;
 }
 
-/* The name for a class of java.util, as if an import named it. The other packages of
- * the JDK have their own way for a full name. */
+/* The name for a class of java.math or java.util, as if an import named it. The other
+ * packages of the JDK have their own way for a full name. */
 static const char *written_binding(Java *j, const char *qualified, const char *simple,
                                    size_t at) {
-  if (java_profile() != JAVA_JDK || strncmp(qualified, "java.util.", 10) ||
+  if (java_profile() != JAVA_JDK ||
+      (strncmp(qualified, "java.util.", 10) && strncmp(qualified, "java.math.", 10)) ||
       (qualified + 10 != strstr(qualified, simple) && !library_file(j, qualified)) ||
       util_error_arity(qualified) >= 0) {
     return NULL;

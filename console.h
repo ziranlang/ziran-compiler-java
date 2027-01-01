@@ -8,14 +8,14 @@ static void printed_text(Java *j) {
   }
 }
 
-/* A call on one of the two streams, whose name has been read. */
-static void print_call(Java *j, int to_error) {
+/* A call on one of the two streams, whose name has been read. Returns its kind. */
+static const char *print_call(Java *j, int to_error) {
   expect(j, ".");
   if (take(j, "flush")) {
     expect(j, "(");
     expect(j, ")");
     write_word(j, "void 0");
-    return;
+    return "void";
   }
   const char *name = identifier(j);
   int line = !strcmp(name, "println");
@@ -52,6 +52,7 @@ static void print_call(Java *j, int to_error) {
     expect(j, ")");
   }
   write_word(j, to_error ? ",1)" : line ? ")" : ",0)");
+  return pattern ? "" : "void";
 }
 
 /* A print method of a stream that the program has as a value. */

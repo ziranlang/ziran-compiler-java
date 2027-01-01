@@ -1,5 +1,7 @@
 package java.util.concurrent;
 
+import java.lang.Turn;
+
 /** Units of time, which convert without rounding up and sleep. */
 public enum TimeUnit {
   NANOSECONDS(1),
@@ -16,10 +18,17 @@ public enum TimeUnit {
     this.nanoseconds = nanoseconds;
   }
 
+  /** A result that a long cannot hold becomes the largest or the smallest long. */
   public long convert(long amount, TimeUnit unit) {
-    return unit.nanoseconds >= nanoseconds
-        ? amount * (unit.nanoseconds / nanoseconds)
-        : amount / (nanoseconds / unit.nanoseconds);
+    if (unit.nanoseconds < nanoseconds) return amount / (nanoseconds / unit.nanoseconds);
+    long times = unit.nanoseconds / nanoseconds;
+    double size = (double) amount * times;
+    return size >= 9.223372036854775807E18 || size <= -9.223372036854775807E18 ? (long) size : amount * times;
+  }
+
+  /** The time after AMOUNT, for the waits of the scheduler. */
+  double $end(long amount) {
+    return Turn.after((double) amount * nanoseconds / 1000000.0);
   }
 
   public long toNanos(long amount) {

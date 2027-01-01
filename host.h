@@ -1,20 +1,57 @@
 /* ---- The host ----
- * Classes of java.lang in library/ that programs use without naming them, and the C
- * functions behind their native methods. */
+ * Classes in library/ that programs use without naming them, and the functions behind
+ * their native methods. */
 
-/* Imports the class NAME of java.lang as ALIAS, after all files of a group. */
+/* The native methods of java.math.BigInteger, on integers of any size. */
+static const char integer_support[] =
+    "function $native_integerOf(v:any):any{return BigInt(v);} "
+    "function $native_integerPlus(a:any,b:any):any{return (a as bigint)+(b as "
+    "bigint);} "
+    "function $native_integerMinus(a:any,b:any):any{return (a as bigint)-(b as "
+    "bigint);} "
+    "function $native_integerTimes(a:any,b:any):any{return (a as bigint)*(b as "
+    "bigint);} "
+    "function $native_integerOver(a:any,b:any):any{return (a as bigint)/(b as "
+    "bigint);} "
+    "function $native_integerRest(a:any,b:any):any{return (a as bigint)%(b as "
+    "bigint);} "
+    "function $native_integerPower(a:any,n:number):any{return (a as "
+    "bigint)**BigInt(n);} "
+    "function $native_integerAnd(a:any,b:any):any{return (a as bigint)&(b as bigint);} "
+    "function $native_integerOr(a:any,b:any):any{return (a as bigint)|(b as bigint);} "
+    "function $native_integerXor(a:any,b:any):any{return (a as bigint)^(b as bigint);} "
+    "function $native_integerShift(a:any,n:number):any{return n<0?(a as bigint)>>"
+    "BigInt(-n):(a as bigint)<<BigInt(n);} "
+    "function $native_integerLess(a:any,b:any):boolean{return (a as bigint)<(b as "
+    "bigint);} "
+    "function $native_integerSame(a:any,b:any):boolean{return a===b;} "
+    "function $native_integerSign(a:any):number{return (a as bigint)<0n?-1:(a as "
+    "bigint)>0n?1:0;} "
+    "function $native_integerText(a:any,radix:number):string{return "
+    "(a as bigint).toString(radix);} "
+    "function $native_integerWord(a:any,i:number):number{return "
+    "Number(BigInt.asIntN(32,i===0?a:(a as bigint)>>BigInt(32*i)));} "
+    "function $native_integerLong(a:any):any{return $longOf(a);} "
+    "function $native_integerDouble(a:any):number{return Number(a);} ";
+
+/* Imports the class NAME, which has its package, as ALIAS, after all files of a group.
+ */
 static void language_import(Java *j, const char *name, const char *alias) {
-  const char *path = library_path(j, format(j, "java/lang/%s", name));
+  const char *path = library_path(j, name), *simple = strrchr(name, '/') + 1;
   if (!path) {
-    error(j, format(j, "the class %s of the Java library is missing", name));
+    error(j, format(j, "the class %s of the Java library is missing", simple));
   }
   JavaFile *file = java_file(j, path);
-  write_import(j, format(j, "%s as %s", name, alias), file ? file->leader->file : path,
-               1);
+  write_import(j, format(j, "%s as %s", simple, alias),
+               file ? file->leader->file : path, 1);
 }
 
-/* The name of the function java_NAME of host.c in this module. */
+/* The name of the function java_NAME of host.c in this module, or of one above. */
 static const char *native_call(Java *j, const char *name) {
+  if (!strncmp(name, "integer", 7)) {
+    j->integers = j->longs = 1;
+    return format(j, "$native_%s", name);
+  }
   if (!lookup(j->natives, name)) {
     declare(j, &j->natives, name, NULL, 0);
   }
@@ -36,7 +73,14 @@ static const char *native_body(Java *j, const char *name) {
 
 static void emit_host(Java *j) {
   if (j->system & 2) {
-    language_import(j, "SystemValues", "$System");
+    language_import(j, "java/lang/SystemValues", "$System");
+  }
+  if (j->big_numbers) {
+    language_import(j, "java/math/BigInteger", "$BigInteger");
+    language_import(j, "java/math/BigDecimal", "$BigDecimal");
+  }
+  if (j->integers) {
+    wrap(j, 0, integer_support, "");
   }
   for (Name *native = j->natives; native; native = native->next) {
     wrap(j, 0,

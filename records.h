@@ -189,11 +189,23 @@ static void enum_methods(Java *j) {
                  {"compareTo", "int", 0}};
 
   for (size_t i = 0; i < sizeof methods / sizeof *methods; i++) {
+    Name *own = named_member(j->members, methods[i].name, 1);
     declare(j, &j->members, methods[i].name, methods[i].kind, methods[i].is_static);
-    j->members->is_method = 1;
+    Name *method = j->members;
+    method->is_method = 1;
     if (i == 1 || i == 4) {
-      j->members->arity = 1;
-      declare(j, &j->members->arguments, "value", i == 1 ? "String" : j->owner, 0);
+      method->arity = 1;
+      method->signature = i == 1 ? "String" : j->owner;
+      declare(j, &method->arguments, "value", method->signature, 0);
+    }
+    /* A method of the program with this name gets another one in the output. */
+    for (Name *p = own; p; p = lookup(p->next, method->name)) {
+      if (p->is_field) {
+        continue;
+      }
+      method->overload = method->name;
+      p->by_arity = p->arity != method->arity;
+      p->overload = overload_name(j, p);
     }
   }
 }
@@ -292,8 +304,10 @@ static void enum_constants(Java *j) {
                     "compareTo(other: %s): number { return this.$ordinal - "
                     "other.$ordinal; } static valueOf(name: string): %s { for (const "
                     "value of %s.values()) if (value.$name === name) return value; "
-                    "throw new Error('IllegalArgumentException'); }",
-                    j->owner, j->owner, j->owner));
+                    "if (name === null) throw new Error('NullPointerException: Name is "
+                    "null'); throw new Error('IllegalArgumentException: No enum "
+                    "constant %s.' + name); }",
+                    j->owner, j->owner, j->owner, canonical_name(j, j->owner)));
   write_word(j, format(j, "static values(): %s[] { return $javaArray(%s, [", j->owner,
                        class_object(j, format(j, "%s[]", j->owner))));
   for (Name *n = constants; n; n = n->next) {

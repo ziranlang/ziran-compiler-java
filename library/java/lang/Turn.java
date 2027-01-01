@@ -100,6 +100,23 @@ public final class Turn {
     self.until = 0;
   }
 
+  /**
+   * Waits until READY, or until the time UNTIL unless it is 0. Answers whether it is ready. An
+   * interruption ends this with an error.
+   */
+  public static boolean waits(Ready ready, double until) throws InterruptedException {
+    if (!ready.is()) {
+      Turn self = current;
+      checkInterrupted(null);
+      await(() -> self.interrupted || ready.is(), until);
+      if (!ready.is()) {
+        checkInterrupted(null);
+        return false;
+      }
+    }
+    return true;
+  }
+
   /** Gives every other thread that can go on one turn. */
   public static void pass() {
     await(() -> true, 0);

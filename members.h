@@ -1177,6 +1177,50 @@ static int bound_to_any(Java *j, const char *receiver, const Name *method,
          any_kind(j, with_arguments(j, method->declaring, receiver, variable->type));
 }
 
+/* Whether the lambda without parameters that starts here gives a value, or -1. */
+static int lambda_gives(Java *j) {
+  Java trial = *j;
+  Source output = *j->normalized;
+  trial.normalized = &output; /* Nothing of this stays. */
+  trial.buffer = NULL;
+  trial.length = trial.capacity = 0;
+  expect(&trial, "(");
+  expect(&trial, ")");
+  expect(&trial, "->");
+  int value = 0;
+  if (!token_is(&trial.l, "{")) {
+    const char *kind = operation(&trial, 2);
+    return *kind ? strcmp(kind, "void") != 0 : -1;
+  }
+  for (int depth = 0; token_is(&trial.l, "{") || depth;) {
+    int returns = token_is(&trial.l, "return"), lambda = token_is(&trial.l, "->");
+    depth += token_is(&trial.l, "{");
+    depth -= token_is(&trial.l, "}");
+    lex_next(&trial.l);
+    if (lambda && token_is(&trial.l, "{")) {
+      skip_body(&trial); /* What an inner lambda returns is its own. */
+    }
+    value |= returns && !token_is(&trial.l, ";");
+    if (!depth || trial.l.token.kind == TOK_END) {
+      break;
+    }
+  }
+  return value;
+}
+
+/* Whether METHODS take a lambda as argument INDEX both with and without a value. */
+static int lambda_choice(Java *j, Name *methods, int index, int count) {
+  int kinds = 0;
+  for (Name *m = methods; m; m = m->next) {
+    const char *formal = fits(m, count) ? parameter_kind(j, m, index, count) : "";
+    Name *method = *formal ? functional_method(j, formal) : NULL;
+    if (method && !method->arguments) {
+      kinds |= strcmp(method->type, "void") ? 1 : 2;
+    }
+  }
+  return kinds == 3;
+}
+
 /* Write the arguments of a call, and the selected name before them. CALLED
  * replaces that name. Returns the kind of the result. */
 static const char *typed_call(Java *j, const char *receiver, const char *name,
@@ -1203,13 +1247,17 @@ static const char *typed_call(Java *j, const char *receiver, const char *name,
       const char *given[] = {lambda_parameter_kind(j, 0), lambda_parameter_kind(j, 1)};
       Name *chosen = NULL;
       j->written = NULL;
+      int gives =
+          !parameters && lambda_choice(j, methods, i, count) ? lambda_gives(j) : -1;
       for (Name *m = methods; m && !target; m = m->next) {
         chosen = m;
         formal = fits(m, count) ? parameter_kind(j, m, i, count) : "";
         const char *kind = *formal ? lambda_kind(j, m, kinds, i, formal, given) : "";
         Name *method = *kind ? functional_method(j, kind) : NULL;
-        if (method && (parameters == LAMBDA_REFERENCE ||
-                       names_count(method->arguments) == parameters)) {
+        if (method &&
+            (parameters == LAMBDA_REFERENCE ||
+             names_count(method->arguments) == parameters) &&
+            (gives < 0 || gives == (strcmp(method->type, "void") != 0))) {
           target = kind;
         }
       }
@@ -1228,6 +1276,7 @@ static const char *typed_call(Java *j, const char *receiver, const char *name,
     size_t value = last = j->length;
     int null = token_is(&j->l, "null") && (after(j, ",") || after(j, ")"));
     const char *expected = j->expected, *wanted = NULL, *none[] = {NULL, NULL};
+    j->written = NULL; /* What an earlier lambda gave says nothing here. */
     for (Name *m = methods; j->l.token.kind == TOK_NAME && m && !wanted; m = m->next) {
       if (fits(m, count)) {
         const char *formal = parameter_kind(j, m, i, count);
@@ -1251,7 +1300,8 @@ static const char *typed_call(Java *j, const char *receiver, const char *name,
     if (!fits(m, count)) {
       continue;
     }
-    int sum = m->variadic ? 0 : 1;
+    /* Variable arguments count only when nothing else takes the arguments. */
+    int sum = m->variadic ? 0 : 1000;
     for (int i = 0; i < count; i++) {
       int null = !strcmp(kinds[i], "null"), arity = names_count(m->arguments), fit = 0;
       if (!null && m->variadic && i == arity - 1 && count == arity) {
@@ -1259,10 +1309,16 @@ static const char *typed_call(Java *j, const char *receiver, const char *name,
         m->spread = 1;
         fit = *kinds[i] ? accepts(j, m, parameter_kind(j, m, i, count), kinds[i]) : 0;
         m->spread = fit != 0;
+        sum += fit && sum >= 0 ? 999 : 0;
       }
       if (!fit) {
         const char *parameter = parameter_kind(j, m, i, count);
         fit = null ? reference_kind(parameter) : accepts(j, m, parameter, kinds[i]);
+        /* Object is a less exact type for an array than variable arguments are. */
+        size_t n = strlen(kinds[i]);
+        if (fit && n > 2 && kinds[i][n - 1] == ']' && !strchr(parameter, '[')) {
+          sum -= 8;
+        }
       }
       sum = fit ? sum + fit * 2 : -1000;
     }
@@ -1307,6 +1363,10 @@ static const char *typed_call(Java *j, const char *receiver, const char *name,
       const char *none[] = {NULL, NULL};
       const char *made = lambda_kind(j, best, kinds, count, parameter, none);
       wanted = placed ? argument_of(j, best->type, j->expected, parameter) : NULL;
+      if (wanted && functional_object(j, wanted, kinds[i])) {
+        wrap(j, ends[i], " as any)", "");
+        wrap(j, starts[i], "(", "");
+      }
       parameter = (wanted && !strcmp(wanted, "Object")) || !strcmp(made, "Object") ||
                           bound_to_any(j, receiver, best, variable)
                       ? "Object"

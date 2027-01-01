@@ -49,8 +49,12 @@ static const Name *library_reads_any(Java *j) {
   return NULL;
 }
 
-/* The file of a class of java.util or of a package in it; nested classes have none. */
+/* The file of a class of java.math or java.util, or of a package in it; nested classes
+ * have none. */
 static const char *library_file(Java *j, const char *name) {
+  if (!strncmp(name, "java.math.", 10) && !strchr(name + 10, '.')) {
+    return library_path(j, format(j, "java/math/%s", name + 10));
+  }
   if (strncmp(name, "java.util.", 10) ||
       (!strcmp(name, "java.util.Date") && jdk_dates(j))) {
     return NULL;
@@ -156,14 +160,36 @@ static int uses_library(Java *j) {
   return j->library_sources == 1;
 }
 
+/* Whether the class comes from library/ also in a file with the collections of the
+ * JDK, because it is no collection. */
+static int always_shipped(const char *name) {
+  static const char *const kinds[] = {"Queue", "Deque", "Map", "Set", "List"};
+  if (!strncmp(name, "java.math.", 10)) {
+    return 1;
+  }
+  const char *simple = strrchr(name, '.') + 1;
+  size_t length = strlen(simple);
+  for (size_t i = 0; i < sizeof kinds / sizeof *kinds; i++) {
+    size_t n = strlen(kinds[i]);
+    if (length >= n && !strcmp(simple + length - n, kinds[i])) {
+      return 0;
+    }
+  }
+  return !strncmp(name, "java.util.concurrent.", 21) &&
+         strncmp(name + 21, "atomic.", 7);
+}
+
 /* The name of an imported class. A "$" marks one that library/ declares. */
 static const char *shipped_class(Java *j, const char *name) {
-  return library_file(j, name) && uses_library(j) ? format(j, "$%s", name) : name;
+  int shipped = library_file(j, name) && (always_shipped(name) || uses_library(j));
+  return shipped ? format(j, "$%s", name) : name;
 }
 
 /* The source of a class of java.lang, which no import names. */
 static const char *language_class(Java *j, const char *simple) {
   int shipped = !strcmp(simple, "Enum") || !strcmp(simple, "Thread") ||
+                !strcmp(simple, "ThreadLocal") || !strcmp(simple, "Runtime") ||
+                !strcmp(simple, "AutoCloseable") ||
                 (!strcmp(simple, "Iterable") && uses_library(j));
   return shipped ? library_path(j, format(j, "java/lang/%s", simple)) : NULL;
 }

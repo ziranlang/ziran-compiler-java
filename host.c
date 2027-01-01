@@ -49,6 +49,10 @@ zx_value java_arguments(void) {
   return zxv_method1(words, "slice", zxv_number(1 + bare));
 }
 
+double java_heap(void) {
+  return zxv_as_number(zxv_call0(zxv_native("process.heapBytes")));
+}
+
 void java_exit(int status) {
   exit(status);
 }

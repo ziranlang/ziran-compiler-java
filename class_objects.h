@@ -298,13 +298,22 @@ static const char *local_binary(Java *j, const Name *outer, const char *simple) 
   return j->local_names->name;
 }
 
-/* The description of a nested class has its name with points. */
-static const SdkType *described_class(Java *j, const char *name) {
-  char *canonical = (char *)format(j, "%s", name);
-  for (char *p = canonical; *p; p++) {
+/* NAME with points before nested classes. */
+static const char *pointed_name(Java *j, const char *name) {
+  char *out = source_text(j->l.source->arena, name, strlen(name));
+  for (char *p = out; *p; p++) {
     *p = *p == '$' ? '.' : *p;
   }
-  return sdk_type_info(j, canonical);
+  return out;
+}
+
+static const char *canonical_name(Java *j, const char *name) {
+  return pointed_name(j, binary_name(j, name));
+}
+
+/* The description of a nested class has its name with points. */
+static const SdkType *described_class(Java *j, const char *name) {
+  return sdk_type_info(j, pointed_name(j, name));
 }
 
 static const char *class_object(Java *j, const char *name) {

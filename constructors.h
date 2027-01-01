@@ -262,8 +262,10 @@ static void constructor_prologue(Java *j) {
   Name *class = j->descriptor, *base = class->base ? class_of(j, class->base) : NULL;
   if (finds_constructor(j, class)) {
     if (explicit_constructor(j)) {
-      while (!take(j, ";")) {
-        next(j);
+      /* A lambda in the call can have statements of its own. */
+      for (int depth = 0; depth || !take(j, ";"); next(j)) {
+        depth += token_is(&j->l, "{");
+        depth -= token_is(&j->l, "}");
       }
     }
   } else if (base && !base->prefix && !token_is(&j->l, "this") &&

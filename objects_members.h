@@ -57,7 +57,7 @@ static const char *object_member(Java *j, size_t start, const char *kind,
     }
     /* The objects of a library write their own text. */
     if (class->prefix ? call == 3
-                      : class->is_record || class->is_enum ||
+                      : class->is_record || (class->is_enum && call != 2) ||
                             (class->is_interface && !class->home && !class->members)) {
       return NULL;
     }
@@ -83,6 +83,33 @@ static const char *object_member(Java *j, size_t start, const char *kind,
                    : "$objectText(",
        ")");
   return call == 1 ? "boolean" : call == 2 ? "int" : "String";
+}
+
+/* Whether a call without a receiver names a method of java.lang.Object that the class
+ * does not have itself. */
+static int own_object_call(Java *j) {
+  Name *class = j->descriptor;
+  int hash = token_is(&j->l, "hashCode");
+  return class && after(j, "(") &&
+         (hash || token_is(&j->l, "toString") || token_is(&j->l, "equals")) &&
+         !class->is_record && (hash || !class->is_enum) && !class->is_interface &&
+         !find_member(j, own_kind(j, class), j->l.token.text, 1);
+}
+
+/* The text of an object whose class has no toString: its class and its hash code. */
+static void plain_text(Java *j) {
+  Name *class = j->descriptor;
+  const char *own = library_folder(j);
+  int direct;
+  if (class->is_interface || class->is_enum || class->is_record ||
+      (class->base && !class_of(j, class->base)) || throwable_base(j, class, &direct) ||
+      (own && !strncmp(j->original->path, own, strlen(own))) ||
+      find_member(j, own_kind(j, class), "toString", 1)) {
+    return;
+  }
+  j->plain_texts = 1;
+  write_word(j, format(j, "toString(): string { return $plainText(this, '%s'); }",
+                       binary_name(j, j->owner)));
 }
 
 static const char system_support[] =
@@ -111,6 +138,18 @@ static const char *system_call(Java *j) {
     write_word(j, "$arrayCopy");
     arguments(j);
     return "void";
+  }
+  if (token_is(&look, "identityHashCode")) {
+    while (!token_is(&j->l, "(")) {
+      next(j);
+    }
+    next(j);
+    j->objects = 1;
+    write_word(j, "$identity(");
+    expression(j, "Object");
+    expect(j, ")");
+    write_word(j, ")");
+    return "int";
   }
   static const char *const values[][4] = {
       {"getProperty", "$System.get", ",null as any", "String"},

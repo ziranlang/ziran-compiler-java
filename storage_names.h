@@ -17,11 +17,25 @@ static const char *field_storage(Java *j, Name *class, const Name *field) {
       shared |= !m->is_static;
     }
   }
+  if (!shared && !field->is_static) {
+    /* A method with a body that the class takes from an interface. */
+    Name *taken = NULL;
+    collect_members(j, own_kind(j, class), name, 1, &taken, 0);
+    for (; taken; taken = taken->next) {
+      shared |= taken->is_default;
+    }
+  }
   return shared ? format(j, "%s$%s", name, class->name) : name;
 }
 
 static int primitive_kind(const char *kind) {
   return numeric_rank(kind) || !strcmp(kind, "boolean");
+}
+
+/* Whether KIND is a type of its own and not a variable, which can stand for others. */
+static int known_type(Java *j, const char *kind) {
+  return primitive_kind(kind) || !strcmp(kind, "String") || class_of(j, kind) ||
+         function_name(kind);
 }
 
 /* Whether two methods of one name have the same parameters, as far as their types tell.
@@ -36,11 +50,7 @@ static int overrides(Java *j, Name *a, Name *b) {
     if (!strcmp(left, right)) {
       continue;
     }
-    int plain = primitive_kind(left) || !strcmp(left, "String"),
-        other = primitive_kind(right) || !strcmp(right, "String");
-    if (strcmp(left, "Object") && strcmp(right, "Object") &&
-        ((plain && other) || (plain && class_of(j, right)) ||
-         (other && class_of(j, left)) || (class_of(j, left) && class_of(j, right)))) {
+    if (known_type(j, left) && known_type(j, right)) {
       return 0;
     }
     if (primitive_kind(left) != primitive_kind(right)) {

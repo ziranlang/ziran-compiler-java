@@ -4,7 +4,17 @@ import java.lang.Turn;
 import java.util.concurrent.TimeUnit;
 
 /** A lock that one thread holds, any number of times. Other threads go on while one waits. */
-public class ReentrantLock implements Lock {
+public class ReentrantLock implements Lock, ReentrantLock.Holder {
+  /** A lock that its conditions give up while they wait. */
+  interface Holder {
+    void checkOwner();
+
+    /** Gives the lock up. Answers how often the thread had it. */
+    int release();
+
+    void retake(int held);
+  }
+
   private final boolean fair;
   private Thread owner;
   private int holds;
@@ -72,7 +82,8 @@ public class ReentrantLock implements Lock {
     return take(true, Turn.after(unit.toNanos(time) / 1000000.0));
   }
 
-  private void checkOwner() {
+  @Override
+  public void checkOwner() {
     if (!isHeldByCurrentThread()) {
       throw new IllegalMonitorStateException();
     }
@@ -87,8 +98,22 @@ public class ReentrantLock implements Lock {
   }
 
   @Override
+  public int release() {
+    int held = holds;
+    holds = 0;
+    owner = null;
+    return held;
+  }
+
+  @Override
+  public void retake(int held) {
+    lock();
+    holds = held;
+  }
+
+  @Override
   public Condition newCondition() {
-    return new Signal();
+    return new Signal(this);
   }
 
   public boolean isLocked() {
@@ -131,15 +156,11 @@ public class ReentrantLock implements Lock {
     if (condition == null) {
       throw new NullPointerException();
     }
-    if (!(condition instanceof Signal signal) || signal.owner() != this) {
+    if (!(condition instanceof Signal signal) || signal.holder != this) {
       throw new IllegalArgumentException("not owner");
     }
     checkOwner();
-    int count = 0;
-    for (Waiter w = signal.first; w != null; w = w.next) {
-      count += w.signalled ? 0 : 1;
-    }
-    return count;
+    return signal.count();
   }
 
   public boolean hasWaiters(Condition condition) {
@@ -153,15 +174,25 @@ public class ReentrantLock implements Lock {
   }
 
   /** Threads that wait for a signal, the one that waits longest first. */
-  private final class Signal implements Condition {
+  static final class Signal implements Condition {
+    final Holder holder;
     private Waiter first, last;
 
-    private ReentrantLock owner() {
-      return ReentrantLock.this;
+    Signal(Holder holder) {
+      this.holder = holder;
+    }
+
+    /** How many threads wait. */
+    int count() {
+      int count = 0;
+      for (Waiter w = first; w != null; w = w.next) {
+        count += w.signalled ? 0 : 1;
+      }
+      return count;
     }
 
     private boolean await(boolean stops, double until) throws InterruptedException {
-      checkOwner();
+      holder.checkOwner();
       if (stops) {
         Turn.checkInterrupted(null);
       }
@@ -173,14 +204,11 @@ public class ReentrantLock implements Lock {
         last.next = waiter;
       }
       last = waiter;
-      int held = holds;
-      holds = 0;
-      owner = null;
+      int held = holder.release();
       Turn.await(() -> waiter.signalled || (stops && self.isInterrupted()), until);
       boolean signalled = waiter.signalled;
       waiter.signalled = true;
-      lock();
-      holds = held;
+      holder.retake(held);
       if (stops && !signalled) {
         Turn.checkInterrupted(null);
       }
@@ -227,13 +255,13 @@ public class ReentrantLock implements Lock {
 
     @Override
     public void signal() {
-      checkOwner();
+      holder.checkOwner();
       wake();
     }
 
     @Override
     public void signalAll() {
-      checkOwner();
+      holder.checkOwner();
       while (wake()) {}
     }
   }

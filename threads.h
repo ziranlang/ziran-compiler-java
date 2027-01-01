@@ -80,5 +80,5 @@ static void emit_threads(Java *j) {
     wrap(j, 0, frame_support, "");
     wrap(j, 0, format(j, "import { Gdx as $Gdx } from \"%s\"; ", game->type), "");
   }
-  language_import(j, "Turn", "$Turn");
+  language_import(j, "java/lang/Turn", "$Turn");
 }

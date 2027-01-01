@@ -59,15 +59,28 @@ static const char *objects_call(Java *j) {
   return i < 4 ? "boolean" : i < 10 ? "int" : i == 10 ? "String" : "";
 }
 
-static const char objects_support[] =
-    /* An object without an own hashCode keeps the number it gets here. */
+/* An object without an own hashCode keeps the number it gets here. */
+static const char identity_support[] =
     "let $identities:WeakMap<object,number>|null=null;let $identityCount=0;"
-    "function $identity(a:any):number{if($identities===null)$identities=new "
-    "WeakMap<object,number>();"
+    "export function $identity(a:any):number{if(a===null)return 0;"
+    "if($identities===null)$identities=new WeakMap<object,number>();"
     "const known=$identities;"
     "let hash=known.get(a);if(hash===undefined){"
     "$identityCount=($identityCount+0x3c6ef35f)&0x7fffffff;"
     "hash=$identityCount;known.set(a,hash);}return hash;} "
+    "export function $plainText(a:any,name:string):string{const h:number="
+    "typeof a.hashCode==='function'?a.hashCode():$identity(a);"
+    "return name+'@'+(h>>>0).toString(16);} ";
+
+/* The library class whose module numbers the objects of all files. */
+static void identity_table(Java *j) {
+  const char *path = library_path(j, "java/lang/Identity");
+  if (path && !strcmp(path, j->original->path)) {
+    wrap(j, 0, identity_support, "");
+  }
+}
+
+static const char objects_support[] =
     "function $objectEqual(a:any,b:any,deep:boolean):boolean{if(a===b)return "
     "true;if(a===null||b===null)return "
     "false;if(deep&&Array.isArray(a)&&Array.isArray(b)){if(a.length!==b.length)return "
