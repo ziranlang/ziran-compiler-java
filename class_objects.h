@@ -203,6 +203,7 @@ static const char class_registry[] =
     "  if (v == null) throw new Error('NullPointerException'); "
     "  if (typeof v === 'string') return $findClass('java.lang.String'); "
     "  if (typeof v === 'boolean') return $findClass('java.lang.Boolean'); "
+    "  if (typeof v === 'bigint') return $findClass('java.lang.Long'); "
     "  return v.$javaClass || $javaArrays.get(v) || $markedClass(v); "
     "} "
     "export function $isArray(v: any, type: $JavaClass): boolean { "
@@ -994,6 +995,9 @@ static const char *object_class(Java *j, size_t start, const char *kind, int fix
   }
   class_object(j, "String");
   class_object(j, "Boolean");
+  if (big_longs(j)) {
+    class_object(j, "Long");
+  }
   wrap(j, start, "$getClass(", ")");
   return "Class";
 }

@@ -42,10 +42,15 @@ static const char *java_bit_call(Java *j) {
     }
     j->math_calls = 1;
     j->numeric |= 3;
-    write_word(j, "$javaBits");
-    if (argument_list(j, format(j, "'%s',%s", op, f ? "true" : "false")) != 1) {
-      error(j, "one numeric argument required");
-    }
+    write_word(j, format(j, "$javaBits('%s',%s,", op, f ? "true" : "false"));
+    expect(j, "(");
+    expression(j, !strcmp(op, "longBitsToDouble") ? "long"
+                  : !strcmp(op, "intBitsToFloat") ? "int"
+                  : !strcmp(op, "float16ToFloat") ? NULL
+                  : f                             ? "float"
+                                                  : "double");
+    expect(j, ")");
+    write_word(j, ")");
     return kind;
   }
   return NULL;
@@ -151,6 +156,7 @@ static const char *java_math_call(Java *j) {
   }
   expect(j, "(");
   size_t at = j->length;
+  size_t starts[3] = {0}, ends[3] = {0};
   int single = 0, wide = 0, longs = 0;
   for (int k = 0; k < calls[i].arity; k++) {
     if (k) {
@@ -164,9 +170,17 @@ static const char *java_math_call(Java *j) {
     }
     if (!strcmp(type, "long")) {
       longs |= 1 << k;
+      starts[k] = argument;
+      ends[k] = j->length;
     }
     if (!strcmp(type, "boolean") || !strcmp(type, "String")) {
       error(j, "numeric math argument required");
+    }
+    if (!strcmp(type, "long") && big_longs(j) && strchr("fedr", calls[i].result)) {
+      int exact = calls[i].result == 'd';
+      wrap(j, argument, exact ? "Number(" : "$javaF32(Number(", exact ? ")" : "))");
+      type = exact ? "double" : "float";
+      longs &= ~(1 << k);
     }
     if (integral(type) &&
         (calls[i].result == 'f' || calls[i].result == 'e' || calls[i].result == 'r') &&
@@ -180,6 +194,13 @@ static const char *java_math_call(Java *j) {
   }
   expect(j, ")");
   char result = calls[i].result;
+  /* Beside a float or double a long argument becomes one too. */
+  for (int k = 3; result == 'n' && (wide || single) && big_longs(j) && k--;) {
+    if (longs >> k & 1) {
+      wrap(j, ends[k], ")", "");
+      wrap(j, starts[k], "Number(", "");
+    }
+  }
   if (result == 'h' || (longs && (result == 'i' || result == 'n') && !single && !wide &&
                         strcmp(method, "toIntExact"))) {
     if (wide || single) {
@@ -199,6 +220,11 @@ static const char *java_math_call(Java *j) {
       error(j, "integer math argument required");
     }
     wrap(j, at, "((a:number,b:number)=>BigInt(a)*BigInt(b))(", ")");
+    if (big_longs(j)) {
+      j->longs = 1;
+      wrap(j, at, "$longResult(", ")");
+      return "long";
+    }
     return "bigint";
   }
   int fp = wide || single;
@@ -230,19 +256,18 @@ static const char *java_math_call(Java *j) {
 /* Keep quotient adjustments and high products exact. Only convert back to
  * the frontend numeric representation after checking both ranges. */
 static const char math_support[] =
-    "function $exactLong(v:bigint):number{ "
+    "function $exactLong(v:bigint):any{ "
     " if(v< -9223372036854775808n||v>9223372036854775807n)throw new "
-    "Error('ArithmeticException'); "
-    " if(v< -9007199254740991n||v>9007199254740991n)throw new Error('long outside "
-    "exact numeric range');return Number(v); "
+    "Error('ArithmeticException: long overflow'); "
+    " return $longResult(v); "
     "} "
-    "function $mathLong(op:string,x:number,y:number=0,z:number=0):number{ "
-    " if(!Number.isSafeInteger(x)||!Number.isSafeInteger(y)||!Number.isSafeInteger(z))"
-    "throw new Error('long outside exact numeric range'); "
-    " if(op==='abs'||op==='absExact')return Math.abs(x); "
+    "function $mathLong(op:string,x:any,y:any=0,z:any=0):any{ "
+    " x=$longFrom(x);y=$longFrom(y);z=$longFrom(z); "
+    " if(op==='abs')return x<0?$longOf(-BigInt(x)):x; "
+    " if(op==='absExact')return x<0?$exactLong(-BigInt(x)):x; "
     " if(op==='clamp'){if(y>z)throw new Error('IllegalArgumentException');return "
-    "Math.min(z,Math.max(x,y));} "
-    " if(op==='max')return Math.max(x,y);if(op==='min')return Math.min(x,y); "
+    "x<y?y:x>z?z:x;} "
+    " if(op==='max')return x>y?x:y;if(op==='min')return x<y?x:y; "
     " const a=BigInt(x),b=BigInt(y); "
     " if(op==='multiplyHigh')return $exactLong((a*b)>>64n); "
     " if(op==='unsignedMultiplyHigh'){const mask=18446744073709551615n;const "
@@ -261,13 +286,13 @@ static const char math_support[] =
     "adjust=op.startsWith('ceil')?((a<0n)===(b<0n)?1n:0n):((a<0n)!==(b<0n)?-1n:0n); "
     " return $exactLong(op.endsWith('Mod')?r-adjust*b:q+adjust); "
     "} "
-    "function $javaBits(op:string,single:boolean,x:number):any{ "
+    "function $javaBits(op:string,single:boolean,x:any):any{ "
     " const d=new DataView(new ArrayBuffer(8)); "
     " if(op==='float16ToFloat'){d.setInt16(0,x);return d.getFloat16(0);} "
     " if(op==='floatToFloat16'){d.setFloat16(0,$javaF32(x));return d.getInt16(0);} "
     " if(op==='intBitsToFloat'){d.setInt32(0,x);return d.getFloat32(0);} "
-    " if(op==='longBitsToDouble'){if(!Number.isSafeInteger(x))throw new Error('long "
-    "outside exact numeric range');d.setBigInt64(0,BigInt(x));return d.getFloat64(0);} "
+    " if(op==='longBitsToDouble'){d.setBigInt64(0,BigInt($longFrom(x)));"
+    "return d.getFloat64(0);} "
     " if(single)d.setFloat32(0,x);else d.setFloat64(0,x); "
     " if(op==='toHexString'){ "
     " if(single)x=d.getFloat32(0);if(x!==x)return 'NaN';const "
@@ -283,7 +308,7 @@ static const char math_support[] =
     "$exactLong(x!==x&&op==='doubleToLongBits'?9221120237041090560n:d.getBigInt64(0)); "
     "} "
     "function $checkedInt(x:number):number{if(x< -2147483648||x>2147483647)throw new "
-    "Error('ArithmeticException');return x|0;} "
+    "Error('ArithmeticException: integer overflow');return x|0;} "
     "function $roundEven(x:number):number{if(!Number.isFinite(x)||x===0)return x;const "
     "lo=Math.floor(x),d=x-lo;const n=d<0.5||(d===0.5&&lo%2===0)?lo:lo+1;return "
     "n===0&&x<0?-0:n;} "

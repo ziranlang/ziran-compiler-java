@@ -147,6 +147,10 @@ static int narrower(Java *j, const Name *a, Name *b) {
 static const char *argument_test(Java *j, const char *kind, int index) {
   const char *plain = piece(j, kind, strcspn(kind, "<"));
   int number = numeric_rank(kind) != 0, array = kind[strlen(kind) - 1] == ']';
+  if (number && !strcmp(kind, "long") && big_longs(j)) {
+    return format(j, " && (typeof $a[%d] === 'number' || typeof $a[%d] === 'bigint')",
+                  index, index);
+  }
   if (number) {
     return format(j, " && typeof $a[%d] === 'number'", index);
   }

@@ -11,8 +11,11 @@ import java.util.function.BiConsumer;
 import java.util.function.BiFunction;
 import java.util.function.BinaryOperator;
 import java.util.function.Consumer;
+import java.util.function.DoubleConsumer;
 import java.util.function.Function;
+import java.util.function.IntConsumer;
 import java.util.function.IntFunction;
+import java.util.function.LongConsumer;
 import java.util.function.Predicate;
 import java.util.function.Supplier;
 import java.util.function.ToDoubleFunction;
@@ -279,6 +282,30 @@ public class Stream<T> implements AutoCloseable {
       Consumer<R> sink = item -> out.add(item);
       change.accept(value, sink);
       return Stream.over(out);
+    });
+  }
+
+  public IntStream mapMultiToInt(BiConsumer<T, IntConsumer> change) {
+    return flatMapToInt(value -> {
+      IntStream.Builder out = IntStream.builder();
+      change.accept(value, out);
+      return out.build();
+    });
+  }
+
+  public LongStream mapMultiToLong(BiConsumer<T, LongConsumer> change) {
+    return flatMapToLong(value -> {
+      LongStream.Builder out = LongStream.builder();
+      change.accept(value, out);
+      return out.build();
+    });
+  }
+
+  public DoubleStream mapMultiToDouble(BiConsumer<T, DoubleConsumer> change) {
+    return flatMapToDouble(value -> {
+      DoubleStream.Builder out = DoubleStream.builder();
+      change.accept(value, out);
+      return out.build();
     });
   }
 

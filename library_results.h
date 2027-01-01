@@ -89,6 +89,8 @@ static void library_argument(Java *j, Name *method, const char *parameter, size_
     before = "$libraryItems(";
   } else if (java_kind(j, parameter, "Map")) {
     before = "$libraryMap(";
+  } else if (shipped_kind(j, parameter)) {
+    before = "(";
   }
   if (before) {
     j->library_values = 1;
@@ -99,6 +101,17 @@ static void library_argument(Java *j, Name *method, const char *parameter, size_
 
 /* KIND is the type of the expression from START, a member that a library declares. */
 static void library_result(Java *j, size_t start, const char *kind) {
+  if (j->loose_dot) {
+    /* The receiver is any value, so that its declared type does not matter. */
+    wrap(j, j->loose_dot, " as any)", "");
+    wrap(j, start, "(", "");
+    j->loose_dot = 0;
+    j->lambda_result = 1;
+    if (!strcmp(kind, "long")) {
+      j->longs = 1;
+      wrap(j, start, "$longFrom(", ")");
+    }
+  }
   if (j->lambda_result) {
     j->lambda_result = 0;
     if (reference_kind(kind)) {

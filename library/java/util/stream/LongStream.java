@@ -36,12 +36,52 @@ public class LongStream implements AutoCloseable {
     return source;
   }
 
+  /** The stream of values that a class of the JDK gives. */
+  public static LongStream over(Iterable<Long> values) {
+    return new LongStream(values.iterator(), null);
+  }
+
   public static LongStream empty() {
     return new LongStream(new Ahead<Long>() {
       boolean advance() {
         return false;
       }
     }, null);
+  }
+
+  public static LongStream.Builder builder() {
+    return new LongStream.Builder();
+  }
+
+  /** Collects the values of a stream one by one. */
+  public static class Builder implements LongConsumer {
+    private final ArrayList<Long> values = new ArrayList<Long>();
+
+    public void accept(long value) {
+      values.add(value);
+    }
+
+    public LongStream.Builder add(long value) {
+      values.add(value);
+      return this;
+    }
+
+    public LongStream build() {
+      return new LongStream(values.iterator(), null);
+    }
+  }
+
+  /** Gives any number of values for one. */
+  public interface LongMapMultiConsumer {
+    void accept(long value, LongConsumer sink);
+  }
+
+  public LongStream mapMulti(LongStream.LongMapMultiConsumer change) {
+    return flatMap(value -> {
+      LongStream.Builder out = LongStream.builder();
+      change.accept(value, out);
+      return out.build();
+    });
   }
 
   public static LongStream of(long... values) {

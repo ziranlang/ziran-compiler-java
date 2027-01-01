@@ -22,6 +22,48 @@ static Name *written_class(Java *j, const char *qualified, const char *simple,
               : library_class(j, qualified);
 }
 
+/* Whether the source writes SIMPLE without a package, so that it means another class.
+ */
+static int names_alone(Java *j, const char *simple) {
+  int member = 0;
+  for (Lexer look = j->l; look.token.kind != TOK_END; lex_next(&look)) {
+    if (!member && token_is(&look, simple)) {
+      return 1;
+    }
+    member = token_is(&look, ".");
+  }
+  return 0;
+}
+
+/* The name for a class of java.util, as if an import named it. The other packages of
+ * the JDK have their own way for a full name. */
+static const char *written_binding(Java *j, const char *qualified, const char *simple,
+                                   size_t at) {
+  if (java_profile() != JAVA_JDK || strncmp(qualified, "java.util.", 10) ||
+      (qualified + 10 != strstr(qualified, simple) && !library_file(j, qualified)) ||
+      util_error_arity(qualified) >= 0) {
+    return NULL;
+  }
+  qualified = shipped_class(j, qualified);
+  Name *declared = lookup(j->declared_types, simple);
+  if (declared && declared->type && !strcmp(declared->type, qualified)) {
+    return simple;
+  }
+  const char *name = simple;
+  if (declared || names_alone(j, simple)) {
+    if (*qualified == '$') {
+      return NULL; /* written_class() has a name for a class with a source. */
+    }
+    name = format(j, "$$%s", simple);
+  }
+  Name *members = NULL;
+  binding(j, qualified, name == simple ? simple : format(j, "%s as %s", simple, name),
+          at, &members);
+  declare(j, &j->declared_types, name, qualified, 0);
+  j->declared_types->members = members;
+  return name;
+}
+
 /* The name of an interface of the JDK in the head of a class, which needs no source. */
 static const char *written_interface(Java *j, const char *qualified, const char *simple,
                                      size_t at) {
@@ -81,12 +123,16 @@ static void written_names(Java *j) {
     if (!seen) {
       declare(j, &known, qualified, NULL, 0);
       seen = known;
-      Name *class = written_class(j, qualified, simple, first.start);
+      seen->type = written_binding(j, qualified, simple, first.start);
+      Name *class =
+          seen->type ? NULL : written_class(j, qualified, simple, first.start);
       if (class && declares_class(j, simple)) {
         declare(j, &j->declared_types, format(j, "$$%s", simple), class->name, 0);
         import_library(j, class, j->declared_types->name);
       }
-      seen->type = class ? unaliased(j, library_name(j, class)) : NULL;
+      if (class) {
+        seen->type = unaliased(j, library_name(j, class));
+      }
     }
     if (!seen->type && head) {
       seen->type = written_interface(j, qualified, simple, first.start);

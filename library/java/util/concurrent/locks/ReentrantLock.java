@@ -9,6 +9,7 @@ public class ReentrantLock implements Lock {
   private Thread owner;
   private int holds;
   private int queued;
+  private Entry entries;
 
   public ReentrantLock() {
     this(false);
@@ -26,8 +27,14 @@ public class ReentrantLock implements Lock {
     }
     if (owner != null && owner != self) {
       queued++;
+      Entry entry = new Entry(self, entries);
+      entries = entry;
       Turn.await(() -> owner == null || (stops && self.isInterrupted()), until);
       queued--;
+      entry.thread = null;
+      while (entries != null && entries.thread == null) {
+        entries = entries.next;
+      }
       if (stops) {
         Turn.checkInterrupted(null);
       }
@@ -108,6 +115,37 @@ public class ReentrantLock implements Lock {
     return queued;
   }
 
+  public final boolean hasQueuedThread(Thread thread) {
+    if (thread == null) {
+      throw new NullPointerException();
+    }
+    for (Entry e = entries; e != null; e = e.next) {
+      if (e.thread == thread) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  public int getWaitQueueLength(Condition condition) {
+    if (condition == null) {
+      throw new NullPointerException();
+    }
+    if (!(condition instanceof Signal signal) || signal.owner() != this) {
+      throw new IllegalArgumentException("not owner");
+    }
+    checkOwner();
+    int count = 0;
+    for (Waiter w = signal.first; w != null; w = w.next) {
+      count += w.signalled ? 0 : 1;
+    }
+    return count;
+  }
+
+  public boolean hasWaiters(Condition condition) {
+    return getWaitQueueLength(condition) > 0;
+  }
+
   @Override
   public String toString() {
     return "java.util.concurrent.locks.ReentrantLock"
@@ -117,6 +155,10 @@ public class ReentrantLock implements Lock {
   /** Threads that wait for a signal, the one that waits longest first. */
   private final class Signal implements Condition {
     private Waiter first, last;
+
+    private ReentrantLock owner() {
+      return ReentrantLock.this;
+    }
 
     private boolean await(boolean stops, double until) throws InterruptedException {
       checkOwner();
@@ -193,6 +235,17 @@ public class ReentrantLock implements Lock {
     public void signalAll() {
       checkOwner();
       while (wake()) {}
+    }
+  }
+
+  /** A thread that waits for the lock. */
+  private static final class Entry {
+    Thread thread;
+    final Entry next;
+
+    Entry(Thread thread, Entry next) {
+      this.thread = thread;
+      this.next = next;
     }
   }
 

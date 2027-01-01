@@ -36,12 +36,52 @@ public class IntStream implements AutoCloseable {
     return source;
   }
 
+  /** The stream of values that a class of the JDK gives. */
+  public static IntStream over(Iterable<Integer> values) {
+    return new IntStream(values.iterator(), null);
+  }
+
   public static IntStream empty() {
     return new IntStream(new Ahead<Integer>() {
       boolean advance() {
         return false;
       }
     }, null);
+  }
+
+  public static IntStream.Builder builder() {
+    return new IntStream.Builder();
+  }
+
+  /** Collects the values of a stream one by one. */
+  public static class Builder implements IntConsumer {
+    private final ArrayList<Integer> values = new ArrayList<Integer>();
+
+    public void accept(int value) {
+      values.add(value);
+    }
+
+    public IntStream.Builder add(int value) {
+      values.add(value);
+      return this;
+    }
+
+    public IntStream build() {
+      return new IntStream(values.iterator(), null);
+    }
+  }
+
+  /** Gives any number of values for one. */
+  public interface IntMapMultiConsumer {
+    void accept(int value, IntConsumer sink);
+  }
+
+  public IntStream mapMulti(IntStream.IntMapMultiConsumer change) {
+    return flatMap(value -> {
+      IntStream.Builder out = IntStream.builder();
+      change.accept(value, out);
+      return out.build();
+    });
   }
 
   public static IntStream of(int... values) {

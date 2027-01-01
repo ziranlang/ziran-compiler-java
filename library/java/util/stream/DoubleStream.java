@@ -35,12 +35,52 @@ public class DoubleStream implements AutoCloseable {
     return source;
   }
 
+  /** The stream of values that a class of the JDK gives. */
+  public static DoubleStream over(Iterable<Double> values) {
+    return new DoubleStream(values.iterator(), null);
+  }
+
   public static DoubleStream empty() {
     return new DoubleStream(new Ahead<Double>() {
       boolean advance() {
         return false;
       }
     }, null);
+  }
+
+  public static DoubleStream.Builder builder() {
+    return new DoubleStream.Builder();
+  }
+
+  /** Collects the values of a stream one by one. */
+  public static class Builder implements DoubleConsumer {
+    private final ArrayList<Double> values = new ArrayList<Double>();
+
+    public void accept(double value) {
+      values.add(value);
+    }
+
+    public DoubleStream.Builder add(double value) {
+      values.add(value);
+      return this;
+    }
+
+    public DoubleStream build() {
+      return new DoubleStream(values.iterator(), null);
+    }
+  }
+
+  /** Gives any number of values for one. */
+  public interface DoubleMapMultiConsumer {
+    void accept(double value, DoubleConsumer sink);
+  }
+
+  public DoubleStream mapMulti(DoubleStream.DoubleMapMultiConsumer change) {
+    return flatMap(value -> {
+      DoubleStream.Builder out = DoubleStream.builder();
+      change.accept(value, out);
+      return out.build();
+    });
   }
 
   public static DoubleStream of(double... values) {

@@ -3,94 +3,100 @@ package java.util.concurrent.atomic;
 import java.util.function.LongBinaryOperator;
 import java.util.function.LongUnaryOperator;
 
-/** A number that changes in one step. Java threads take turns here, so no step is ever split. */
+/** One long. Threads take turns, so every step is one piece. */
 public class AtomicLong {
   private long value;
 
   public AtomicLong() {
   }
 
-  public AtomicLong(long value) {
-    this.value = value;
+  public AtomicLong(long first) {
+    value = first;
   }
 
-  public long get() {
+  public final long get() {
     return value;
   }
 
-  public void set(long next) {
+  public final void set(long next) {
     value = next;
   }
 
-  public void lazySet(long next) {
-    value = next;
-  }
-
-  public long getPlain() {
-    return value;
-  }
-
-  public void setPlain(long next) {
-    value = next;
-  }
-
-  public long getAndSet(long next) {
+  public final long getAndSet(long next) {
     long old = value;
     value = next;
     return old;
   }
 
-  public boolean compareAndSet(long expected, long next) {
+  public final boolean compareAndSet(long expected, long next) {
     if (value != expected) return false;
     value = next;
     return true;
   }
 
-  public boolean weakCompareAndSetPlain(long expected, long next) {
-    return compareAndSet(expected, next);
+  public final long compareAndExchange(long expected, long next) {
+    long old = value;
+    if (old == expected) value = next;
+    return old;
   }
 
-  public long getAndAdd(long more) {
-    return getAndSet(value + more);
+  public final long getAndAdd(long more) {
+    long old = value;
+    value = old + more;
+    return old;
   }
 
-  public long addAndGet(long more) {
-    value += more;
+  public final long addAndGet(long more) {
+    value = value + more;
     return value;
   }
 
-  public long getAndIncrement() {
+  public final long getAndIncrement() {
     return getAndAdd(1);
   }
 
-  public long getAndDecrement() {
+  public final long getAndDecrement() {
     return getAndAdd(-1);
   }
 
-  public long incrementAndGet() {
+  public final long incrementAndGet() {
     return addAndGet(1);
   }
 
-  public long decrementAndGet() {
+  public final long decrementAndGet() {
     return addAndGet(-1);
   }
 
-  public long getAndUpdate(LongUnaryOperator change) {
-    return getAndSet(change.applyAsLong(value));
+  public final long getAndUpdate(LongUnaryOperator change) {
+    for (;;) {
+      long old = value;
+      long next = change.applyAsLong(old);
+      if (compareAndSet(old, next)) return old;
+    }
   }
 
-  public long updateAndGet(LongUnaryOperator change) {
-    value = change.applyAsLong(value);
-    return value;
+  public final long updateAndGet(LongUnaryOperator change) {
+    for (;;) {
+      long old = value;
+      long next = change.applyAsLong(old);
+      if (compareAndSet(old, next)) return next;
+    }
   }
 
-  public long getAndAccumulate(long other, LongBinaryOperator join) {
-    return getAndSet(join.applyAsLong(value, other));
+  public final long getAndAccumulate(long given, LongBinaryOperator join) {
+    for (;;) {
+      long old = value;
+      long next = join.applyAsLong(old, given);
+      if (compareAndSet(old, next)) return old;
+    }
   }
 
-  public long accumulateAndGet(long other, LongBinaryOperator join) {
-    value = join.applyAsLong(value, other);
-    return value;
+  public final long accumulateAndGet(long given, LongBinaryOperator join) {
+    for (;;) {
+      long old = value;
+      long next = join.applyAsLong(old, given);
+      if (compareAndSet(old, next)) return next;
+    }
   }
 
   public int intValue() {
@@ -102,11 +108,67 @@ public class AtomicLong {
   }
 
   public float floatValue() {
-    return value;
+    return (float) value;
   }
 
   public double doubleValue() {
-    return value;
+    return (double) value;
+  }
+
+  public final long getPlain() {
+    return get();
+  }
+
+  public final long getOpaque() {
+    return get();
+  }
+
+  public final long getAcquire() {
+    return get();
+  }
+
+  public final void lazySet(long next) {
+    set(next);
+  }
+
+  public final void setPlain(long next) {
+    set(next);
+  }
+
+  public final void setOpaque(long next) {
+    set(next);
+  }
+
+  public final void setRelease(long next) {
+    set(next);
+  }
+
+  public final boolean weakCompareAndSet(long expected, long next) {
+    return compareAndSet(expected, next);
+  }
+
+  public final boolean weakCompareAndSetPlain(long expected, long next) {
+    return compareAndSet(expected, next);
+  }
+
+  public final boolean weakCompareAndSetVolatile(long expected, long next) {
+    return compareAndSet(expected, next);
+  }
+
+  public final boolean weakCompareAndSetAcquire(long expected, long next) {
+    return compareAndSet(expected, next);
+  }
+
+  public final boolean weakCompareAndSetRelease(long expected, long next) {
+    return compareAndSet(expected, next);
+  }
+
+  public final long compareAndExchangeAcquire(long expected, long next) {
+    return compareAndExchange(expected, next);
+  }
+
+  public final long compareAndExchangeRelease(long expected, long next) {
+    return compareAndExchange(expected, next);
   }
 
   public String toString() {

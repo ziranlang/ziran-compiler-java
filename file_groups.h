@@ -13,7 +13,9 @@ typedef struct JavaFile {
   int tests_arrays;          /* instanceof with an array type. */
   int reflects;              /* Uses the reflection of libGDX. */
   int binds;                 /* Names a package of a bound library. */
+  int big_longs;             /* Needs all 64 bits of a long. */
   int opens;                 /* Calls a method that opens the address of a URL. */
+  int dates;                 /* Names a class of the JDK that gives or takes a Date. */
 } JavaFile;
 
 /* The groups of a program, found when the first of its files is read. */
@@ -39,6 +41,40 @@ static int program_binds(Java *j) {
   return binds_library(j);
 }
 
+/* Whether the file of UNIT names a class of the JDK that gives or takes a Date. */
+static int names_calendar(Java *unit) {
+  static const char *const names[] = {"Calendar",      "GregorianCalendar", "TimeZone",
+                                      "DateFormat",    "SimpleDateFormat",  "Instant",
+                                      "MessageFormat", "FileTime",          "sql"};
+  Lexer look = {.source = unit->l.source, .rules = &java_lexer_rules};
+  for (lex_next(&look); look.token.kind != TOK_END; lex_next(&look)) {
+    for (size_t i = 0; look.token.kind == TOK_NAME && i < sizeof names / sizeof *names;
+         i++) {
+      if (token_is(&look, names[i])) {
+        return 1;
+      }
+    }
+  }
+  return 0;
+}
+
+/* Whether the program has the Date of the JDK, which its calendars and formats know,
+ * and not the smaller one of library/. */
+static int jdk_dates(Java *j) {
+  for (JavaFile *file = *program_files(j); file; file = file->next) {
+    if (file->dates) {
+      return 1;
+    }
+  }
+  return names_calendar(j);
+}
+
+/* Whether FILE belongs to the Java library itself. */
+static int library_source(Java *j, const char *file) {
+  const char *own = library_folder(j);
+  return own && !strncmp(file, own, strlen(own));
+}
+
 static void add_file(Java *j, Name **files, const char *file, const char *from) {
   if (file && strcmp(file, from) && !lookup(*files, file)) {
     declare(j, files, file, NULL, 0);
@@ -50,6 +86,8 @@ static Name *used_files(Java *j, const char *file, JavaFile *asks) {
   Java *unit = file_header(j, file);
   Name *files = NULL, *seen = NULL;
   asks->binds = binds_library(unit);
+  asks->dates = names_calendar(unit) && !library_source(j, file);
+  asks->big_longs = needs_big_longs(j, unit->l.source) && !library_source(j, file);
   for (Name *class = unit->declared_types; class; class = class->next) {
     add_file(j, &files, class->type ? class_file(unit, class->name) : NULL, file);
   }
@@ -206,6 +244,18 @@ static int tests_arrays(Java *j) {
     }
   }
   return 0;
+}
+
+/* Whether some file of the program needs all 64 bits of a long. */
+static int program_needs_big_longs(Java *j) {
+  const JavaFile *known = *program_files(j);
+  if (!known) {
+    return needs_big_longs(j, j->l.source);
+  }
+  while (known && !known->big_longs) {
+    known = known->next;
+  }
+  return known != NULL;
 }
 
 /* Whether some file of the program opens the address of a URL. */

@@ -12,6 +12,18 @@ public class DoubleSummaryStatistics implements DoubleConsumer {
   private double min = Double.POSITIVE_INFINITY;
   private double max = Double.NEGATIVE_INFINITY;
 
+  public DoubleSummaryStatistics() {}
+
+  public DoubleSummaryStatistics(long count, double min, double max, double sum) {
+    if (count < 0) throw new IllegalArgumentException("Negative count value");
+    if (count == 0) return;
+    if (min > max) throw new IllegalArgumentException("Minimum greater than maximum");
+    this.count = count;
+    this.sum = sum;
+    this.min = min;
+    this.max = max;
+  }
+
   public void accept(double value) {
     count++;
     plain += value;

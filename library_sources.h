@@ -29,38 +29,10 @@ static int binds_library(Java *j) {
   return j->libraries->classes != NULL;
 }
 
-/* Streams, atomic values and the collections for threads of library/ serve the programs
- * of a library, whose files pass each other collections. Another program keeps the
- * types that know all members of the JDK. */
-static int inner_package(const char *name) {
-  return !strncmp(name, "java.util.stream.", 17) ||
-         !strncmp(name, "java.util.concurrent.", 21);
-}
-
-static int newer_class(Java *j, const char *name) {
-  static const char *const names[] = {"Date",
-                                      "Optional",
-                                      "OptionalInt",
-                                      "OptionalLong",
-                                      "OptionalDouble",
-                                      "EnumSet",
-                                      "UUID",
-                                      "IntSummaryStatistics",
-                                      "LongSummaryStatistics",
-                                      "DoubleSummaryStatistics"};
-  if (strncmp(name, "java.util.", 10)) {
-    return 0;
-  }
-  int newer = inner_package(name);
-  for (size_t i = 0; i < sizeof names / sizeof *names; i++) {
-    newer |= !strcmp(name + 10, names[i]);
-  }
-  return newer && !program_binds(j);
-}
-
 /* The file of a class of java.util or of a package in it; nested classes have none. */
 static const char *library_file(Java *j, const char *name) {
-  if (strncmp(name, "java.util.", 10) || newer_class(j, name)) {
+  if (strncmp(name, "java.util.", 10) ||
+      (!strcmp(name, "java.util.Date") && jdk_dates(j))) {
     return NULL;
   }
   const char *path = "java/util";
@@ -92,24 +64,28 @@ static int made_by_library(Java *j, const char *name) {
 }
 
 static int needs_jdk_types(Java *j, const char *name) {
-  if (library_file(j, name) ||
-      (program_binds(j) && (!strcmp(name, "java.util.stream.*") ||
-                            !strcmp(name, "java.util.concurrent.atomic.*")))) {
+  if (library_file(j, name) || !strcmp(name, "java.util.concurrent.atomic.*") ||
+      !strcmp(name, "java.util.stream.*")) {
     return 0;
   }
   if (!strncmp(name, "java.util.", 10) &&
-      (!strchr(name + 10, '.') || !strncmp(name + 10, "function.", 9))) {
-    return collection_type(name) && !library_file(j, name);
+      (!strchr(name + 10, '.') || !strncmp(name + 10, "function.", 9) ||
+       !strncmp(name + 10, "concurrent.", 11))) {
+    size_t length = strlen(name);
+    return (collection_type(name) ||
+            (length > 5 && (!strcmp(name + length - 5, "Queue") ||
+                            !strcmp(name + length - 5, "Deque")))) &&
+           !library_file(j, name);
   }
-  static const char *const other[] = {"java.",    "javax.",   "jdk.",    "com.sun.",
-                                      "org.w3c.", "org.xml.", "android."};
+  /* These packages take and give collections of the JDK. */
+  static const char *const other[] = {"java.beans.", "javax.management.",
+                                      "javax.sound.midi.", "com.sun.", "jdk."};
   for (size_t i = 0; i < sizeof other / sizeof *other; i++) {
     if (!strncmp(name, other[i], strlen(other[i]))) {
-      return strncmp(name, "java.lang.", 10) && strncmp(name, "java.io.", 8) &&
-             strcmp(name, "java.nio.ByteOrder") && !made_by_library(j, name);
+      return !made_by_library(j, name);
     }
   }
-  return 0;
+  return !strncmp(name, "android.", 8) && !made_by_library(j, name);
 }
 
 /* Whether the collections of this file come from library/. */
@@ -149,10 +125,7 @@ static int uses_library(Java *j) {
         }
         lex_next(&part);
       }
-    } else if (member &&
-               (token_is(&look, "spliterator") ||
-                ((token_is(&look, "stream") || token_is(&look, "parallelStream")) &&
-                 !program_binds(j)))) {
+    } else if (member && token_is(&look, "spliterator")) {
       Lexer call = look;
       lex_next(&call);
       if (token_is(&call, "(")) {

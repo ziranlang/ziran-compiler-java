@@ -3,94 +3,100 @@ package java.util.concurrent.atomic;
 import java.util.function.IntBinaryOperator;
 import java.util.function.IntUnaryOperator;
 
-/** A number that changes in one step. Java threads take turns here, so no step is ever split. */
+/** One int. Threads take turns, so every step is one piece. */
 public class AtomicInteger {
   private int value;
 
   public AtomicInteger() {
   }
 
-  public AtomicInteger(int value) {
-    this.value = value;
+  public AtomicInteger(int first) {
+    value = first;
   }
 
-  public int get() {
+  public final int get() {
     return value;
   }
 
-  public void set(int next) {
+  public final void set(int next) {
     value = next;
   }
 
-  public void lazySet(int next) {
-    value = next;
-  }
-
-  public int getPlain() {
-    return value;
-  }
-
-  public void setPlain(int next) {
-    value = next;
-  }
-
-  public int getAndSet(int next) {
+  public final int getAndSet(int next) {
     int old = value;
     value = next;
     return old;
   }
 
-  public boolean compareAndSet(int expected, int next) {
+  public final boolean compareAndSet(int expected, int next) {
     if (value != expected) return false;
     value = next;
     return true;
   }
 
-  public boolean weakCompareAndSetPlain(int expected, int next) {
-    return compareAndSet(expected, next);
+  public final int compareAndExchange(int expected, int next) {
+    int old = value;
+    if (old == expected) value = next;
+    return old;
   }
 
-  public int getAndAdd(int more) {
-    return getAndSet(value + more);
+  public final int getAndAdd(int more) {
+    int old = value;
+    value = old + more;
+    return old;
   }
 
-  public int addAndGet(int more) {
-    value += more;
+  public final int addAndGet(int more) {
+    value = value + more;
     return value;
   }
 
-  public int getAndIncrement() {
+  public final int getAndIncrement() {
     return getAndAdd(1);
   }
 
-  public int getAndDecrement() {
+  public final int getAndDecrement() {
     return getAndAdd(-1);
   }
 
-  public int incrementAndGet() {
+  public final int incrementAndGet() {
     return addAndGet(1);
   }
 
-  public int decrementAndGet() {
+  public final int decrementAndGet() {
     return addAndGet(-1);
   }
 
-  public int getAndUpdate(IntUnaryOperator change) {
-    return getAndSet(change.applyAsInt(value));
+  public final int getAndUpdate(IntUnaryOperator change) {
+    for (;;) {
+      int old = value;
+      int next = change.applyAsInt(old);
+      if (compareAndSet(old, next)) return old;
+    }
   }
 
-  public int updateAndGet(IntUnaryOperator change) {
-    value = change.applyAsInt(value);
-    return value;
+  public final int updateAndGet(IntUnaryOperator change) {
+    for (;;) {
+      int old = value;
+      int next = change.applyAsInt(old);
+      if (compareAndSet(old, next)) return next;
+    }
   }
 
-  public int getAndAccumulate(int other, IntBinaryOperator join) {
-    return getAndSet(join.applyAsInt(value, other));
+  public final int getAndAccumulate(int given, IntBinaryOperator join) {
+    for (;;) {
+      int old = value;
+      int next = join.applyAsInt(old, given);
+      if (compareAndSet(old, next)) return old;
+    }
   }
 
-  public int accumulateAndGet(int other, IntBinaryOperator join) {
-    value = join.applyAsInt(value, other);
-    return value;
+  public final int accumulateAndGet(int given, IntBinaryOperator join) {
+    for (;;) {
+      int old = value;
+      int next = join.applyAsInt(old, given);
+      if (compareAndSet(old, next)) return next;
+    }
   }
 
   public int intValue() {
@@ -102,11 +108,67 @@ public class AtomicInteger {
   }
 
   public float floatValue() {
-    return value;
+    return (float) value;
   }
 
   public double doubleValue() {
-    return value;
+    return (double) value;
+  }
+
+  public final int getPlain() {
+    return get();
+  }
+
+  public final int getOpaque() {
+    return get();
+  }
+
+  public final int getAcquire() {
+    return get();
+  }
+
+  public final void lazySet(int next) {
+    set(next);
+  }
+
+  public final void setPlain(int next) {
+    set(next);
+  }
+
+  public final void setOpaque(int next) {
+    set(next);
+  }
+
+  public final void setRelease(int next) {
+    set(next);
+  }
+
+  public final boolean weakCompareAndSet(int expected, int next) {
+    return compareAndSet(expected, next);
+  }
+
+  public final boolean weakCompareAndSetPlain(int expected, int next) {
+    return compareAndSet(expected, next);
+  }
+
+  public final boolean weakCompareAndSetVolatile(int expected, int next) {
+    return compareAndSet(expected, next);
+  }
+
+  public final boolean weakCompareAndSetAcquire(int expected, int next) {
+    return compareAndSet(expected, next);
+  }
+
+  public final boolean weakCompareAndSetRelease(int expected, int next) {
+    return compareAndSet(expected, next);
+  }
+
+  public final int compareAndExchangeAcquire(int expected, int next) {
+    return compareAndExchange(expected, next);
+  }
+
+  public final int compareAndExchangeRelease(int expected, int next) {
+    return compareAndExchange(expected, next);
   }
 
   public String toString() {

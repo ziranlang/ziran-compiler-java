@@ -1205,10 +1205,25 @@ static const char *typed_call(Java *j, const char *receiver, const char *name,
     if (holds_box(j, kinds[i]) &&
         (plain_kind(parameter) ||
          (box_object(j, kinds[i]) && strcmp(parameter, "Number")))) {
-      unbox_part(j, starts[i], ends[i], kinds[i]);
+      ends[i] += unbox_part(j, starts[i], ends[i], kinds[i]);
+      kinds[i] = unboxed_kind(j, kinds[i]) ? unboxed_kind(j, kinds[i]) : kinds[i];
+    }
+    const char *number = number_box(j, parameter, kinds[i]);
+    if (number) {
+      wrap(j, ends[i], ")", "");
+      wrap(j, starts[i], format(j, "$boxNumber('%s',", number), "");
+    }
+    if (floating(parameter) && !strcmp(kinds[i], "long") && big_longs(j)) {
+      wrap(j, ends[i], ")", "");
+      wrap(j, starts[i], "Number(", "");
+      kinds[i] = "double";
     }
   }
   const char *written = called ? called : best ? member_slot(j, best, 1) : name;
+  if (called && best && best->declaring->prefix && !strcmp(name, "new")) {
+    const char *factory = member_slot(j, best, 1);
+    j->factory = strcmp(factory, "new") ? factory : NULL;
+  }
   if (best && best->declaring->prefix && !strcmp(name, "forName") &&
       strstr(best->declaring->name, "ClassReflection")) {
     /* A class object knows the classes of the program. */
@@ -1216,6 +1231,16 @@ static const char *typed_call(Java *j, const char *receiver, const char *name,
   }
   if (best && takes_class(j, best, count)) {
     written = typed_arguments(j, written, inferred_arguments(j, best, kinds, count));
+  }
+  /* What no argument shows is what the place of the result expects. */
+  int expected = best && best->parameters && j->expected && *best->type &&
+                 !token_is(&j->l, ".") && class_of(j, best->type) &&
+                 class_of(j, best->type) == class_of(j, j->expected);
+  const char *none[] = {NULL, NULL};
+  if (expected && !count && !best->declaring->prefix && !called &&
+      strchr(j->expected, '<') && !strchr(j->expected, '?')) {
+    written = typed_arguments(
+        j, written, lambda_arguments(j, best, kinds, count, best->type, none));
   }
   if (*written == '=') {
     /* The entry has only a field for what Java also gives through a method. */
@@ -1226,10 +1251,7 @@ static const char *typed_call(Java *j, const char *receiver, const char *name,
   }
   j->lambda_result = best && shown_by_lambda(j, best, count);
   j->variable_result = best && returns_variable(best);
-  if (best && best->parameters && j->expected && *best->type && !token_is(&j->l, ".") &&
-      class_of(j, best->type) && class_of(j, best->type) == class_of(j, j->expected)) {
-    /* What no argument shows is what the place of the result expects. */
-    const char *none[] = {NULL, NULL};
+  if (expected) {
     return lambda_kind(j, best, kinds, count, best->type, none);
   }
   return best ? inferred(j, best, kinds, count, best->type) : "";
@@ -1629,6 +1651,9 @@ static Name *source_class(Java *j, const char *name) {
   const char *file = class_file(j, piece(j, name, strcspn(name, "$")));
   if (file) {
     known->library = lookup(source_file(j, file)->units, name);
+    if (!known->library) {
+      known->name = ""; /* The file can still be in the middle of its first reading. */
+    }
   }
   return known->library;
 }
@@ -1827,6 +1852,38 @@ static void inherited_static(Java *j, size_t start, const char *kind,
   }
 }
 
+/* Whether a method NAME of a library class takes or returns a long, whose declared type
+ * there has no big integers. */
+static int passes_longs(Java *j, const char *kind, const char *name) {
+  Name *methods = NULL;
+  collect_members(j, kind, name, 1, &methods, 0);
+  for (Name *m = methods; m; m = m->next) {
+    if (!strncmp(m->type, "long", 4)) {
+      return 1;
+    }
+    for (const Name *p = m->arguments; p; p = p->next) {
+      if (!strncmp(p->type, "long", 4)) {
+        return 1;
+      }
+    }
+  }
+  return 0;
+}
+
+/* Whether KIND is a class of the Java library, which has a source. */
+static int shipped_kind(Java *j, const char *kind) {
+  Name *class = class_of(j, kind);
+  return class && !class->prefix && class->home;
+}
+
+/* Whether CLASS of a bound library extends a class of the Java library. */
+static int extends_source(Java *j, Name *class) {
+  while (class && class->prefix) {
+    class = class->base ? class_of(j, seen_kind(j, class, class->base)) : NULL;
+  }
+  return class && class->home;
+}
+
 /* A member of a value or type of KIND, or nothing if the class is not known. */
 static const char *member_access(Java *j, const char *kind, const char *name) {
   int base = !strcmp(kind, "super") && j->descriptor->base;
@@ -1868,8 +1925,15 @@ static const char *member_access(Java *j, const char *kind, const char *name) {
     }
     return NULL;
   }
+  int loose =
+      call && class->prefix &&
+      (extends_source(j, class) || (big_longs(j) && passes_longs(j, kind, name)));
+  size_t dot = j->length;
   write_word(j, ".");
-  return member_use(j, kind, member);
+  const char *result = member_use(j, kind, member);
+  j->loose_dot = loose ? dot : 0;
+  j->field_end = !call && class->prefix ? j->length : 0;
+  return result;
 }
 
 /* The instance that an inner class of OUTER belongs to. */

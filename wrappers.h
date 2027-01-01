@@ -97,8 +97,15 @@ static const char *wrapper_call(Java *j) {
   }
   j->wrappers = j->builders = j->math_calls = 1;
   j->numeric |= 3;
-  write_word(j, "$wrapper");
-  argument_list(j, format(j, "'%s','%s'", name, op));
+  int big = (i == 1 || !strcmp(op, "toUnsignedLong")) && big_longs(j);
+  if (i == 1 && big) {
+    j->long_calls = 1;
+    write_word(j, "$longCall");
+    argument_list(j, format(j, "'%s'", op));
+  } else {
+    write_word(j, "$wrapper");
+    argument_list(j, format(j, "'%s','%s'", name, op));
+  }
   if (make || !strcmp(op, "valueOf") || !strcmp(op, "decode")) {
     return format(j, "$PrimitiveBox<%s>", name);
   }
@@ -114,17 +121,33 @@ static const char *wrapper_call(Java *j) {
   if ((i == 5 || i == 6) && strcmp(op, "compare") && strcmp(op, "hashCode")) {
     return i == 5 ? "float" : "double";
   }
+  if (big) {
+    static const char *const counts[] = {"compare",
+                                         "compareUnsigned",
+                                         "hashCode",
+                                         "signum",
+                                         "bitCount",
+                                         "numberOfLeadingZeros",
+                                         "numberOfTrailingZeros"};
+    for (size_t n = 0; n < sizeof counts / sizeof *counts; n++) {
+      if (!strcmp(op, counts[n])) {
+        return "int";
+      }
+    }
+    return "long";
+  }
   return i == 1 || !strcmp(op, "toUnsignedLong") ? "number" : "int";
 }
 
-/* Integer.MAX_VALUE and its like. Long.MAX_VALUE is missing, as a number cannot hold
- * it. */
+/* Integer.MAX_VALUE and its like. A program that names those of Long has big longs. */
 static const char *wrapper_constant(Java *j) {
   static const char *const constants[][4] = {
       {"Integer", "MAX_VALUE", "2147483647", "int"},
       {"Integer", "MIN_VALUE", "(-2147483648)", "int"},
       {"Integer", "SIZE", "32", "int"},
       {"Integer", "BYTES", "4", "int"},
+      {"Long", "MAX_VALUE", "9223372036854775807n", "long"},
+      {"Long", "MIN_VALUE", "(-9223372036854775808n)", "long"},
       {"Long", "SIZE", "64", "int"},
       {"Long", "BYTES", "8", "int"},
       {"Short", "MAX_VALUE", "32767", "short"},
@@ -188,7 +211,9 @@ static const char box_values[] =
      * or passing a 64-bit bit pattern through a JavaScript number. */
     "let $hashBits:DataView|null=null; "
     "function $boxHash(t:string,v:any):number{if(t==='Boolean')return "
-    "v?1231:1237;if(t==='Long')return "
+    "v?1231:1237;if(typeof v==='bigint'){const b:bigint=v;"
+    "return Number(BigInt.asIntN(32,b^b>>32n));}"
+    "if(t==='Long')return "
     "(v|0)^((v-(v>>>0))/4294967296);if(t==='Float'||t==='Double'){ "
     "const single=t==='Float';if(v!==v)return single?0x7fc00000:0x7ff80000;"
     "if($hashBits===null)$hashBits=new DataView(new ArrayBuffer(8));"
@@ -232,15 +257,19 @@ static const char wrapper_support[] =
     "Error('IllegalArgumentException');if(v<65536)return String.fromCharCode(v);return "
     "String.fromCharCode(55296+((v-65536)>>10),56320+(v&1023));}if(t==='Double'||t==='"
     "Float')return $builderDecimal(v);return String(v);} "
+    "function $boxNumber(t:string,v:any):any{"
+    "return v===null||v instanceof $PrimitiveBox?v:new $PrimitiveBox(t,v);} "
     "class $PrimitiveBox{ "
     "t:string;v:any;constructor(t:string,v:any){this.t=t;this.v=v;} "
     "intValue():number{return "
-    "this.t==='Float'||this.t==='Double'?$javaI32(this.v):this.v|0;} "
+    "this.t==='Float'||this.t==='Double'?$javaI32(this.v):"
+    "typeof this.v==='bigint'?Number(BigInt.asIntN(32,BigInt(this.v))):this.v|0;} "
     "byteValue():number{return this.intValue()<<24>>24;}shortValue():number{return "
     "this.intValue()<<16>>16;} "
     "charValue():number{return this.v;}booleanValue():boolean{return this.v;} "
-    "longValue():number{return this.v-this.v%1;}floatValue():number{return "
-    "$javaF32(this.v);}doubleValue():number{return this.v;} "
+    "longValue():any{return typeof "
+    "this.v==='bigint'?this.v:this.v-this.v%1;}floatValue():number{return "
+    "$javaF32(Number(this.v));}doubleValue():number{return Number(this.v);} "
     "compareTo(other:any):number{if(other===null)throw new "
     "Error('NullPointerException');return $boxCompare(this.t,this.v,other.v);} "
     "equals(other:any):boolean{return other instanceof "

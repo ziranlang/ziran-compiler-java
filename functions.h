@@ -208,9 +208,6 @@ static size_t argument_length(const char *p) {
 static const char *java_argument(Java *j, const char *actual);
 
 static const char *fn_arg(Java *j, const char *decl, const char *value) {
-  if (value && !strcmp(value, "long")) {
-    return "number";
-  }
   if (!value || value[0] != '$') {
     return value;
   }
@@ -280,14 +277,14 @@ static const char function_support[] =
     "call:any;constructor(f:any){this.call=f;} "
     "apply(...a:any[]):any{return a.length===2?this.call(a[0],a[1]):this.call(a[0]);} "
     "applyAsInt(...a:any[]):number{return "
-    "this.apply(a[0],a[1])|0;}applyAsLong(...a:any[]):number{return "
+    "this.apply(a[0],a[1])|0;}applyAsLong(...a:any[]):any{return "
     "this.apply(a[0],a[1]);}applyAsDouble(...a:any[]):number{return "
     "this.apply(a[0],a[1]);} "
     "accept(...a:any[]){this.call(a[0],a[1]);}test(...a:any[]):boolean{return "
     "this.call(a[0],a[1]);}compare(a:any,b:any):number{return this.call(a,b);} "
     "get():any{return this.call();}getAsBoolean():boolean{return "
     "this.call();}getAsDouble():number{return this.call();}getAsInt():number{return "
-    "this.call();}getAsLong():number{return this.call();} "
+    "this.call();}getAsLong():any{return this.call();} "
     "compose(before:$JavaFn):$JavaFn{if(before===null)throw new "
     "Error('NullPointerException');const fn=this.call;return new "
     "$JavaFn((x:any)=>fn(before.call(x)));} "

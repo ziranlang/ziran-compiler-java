@@ -6,21 +6,34 @@ import java.util.function.LongConsumer;
 public class LongSummaryStatistics implements LongConsumer {
   private long count;
   private long sum;
-  private long min = (long) 9223372036854775807.0;
-  private long max = (long) -9223372036854775808.0;
+  private long min;
+  private long max;
+
+  public LongSummaryStatistics() {}
+
+  public LongSummaryStatistics(long count, long min, long max, long sum) {
+    if (count < 0) throw new IllegalArgumentException("Negative count value");
+    if (count == 0) return;
+    if (min > max) throw new IllegalArgumentException("Minimum greater than maximum");
+    this.count = count;
+    this.sum = sum;
+    this.min = min;
+    this.max = max;
+  }
 
   public void accept(long value) {
+    min = count == 0 ? value : Math.min(min, value);
+    max = count == 0 ? value : Math.max(max, value);
     count++;
     sum += value;
-    min = Math.min(min, value);
-    max = Math.max(max, value);
   }
 
   public void combine(LongSummaryStatistics other) {
+    if (other.count == 0) return;
+    min = count == 0 ? other.min : Math.min(min, other.min);
+    max = count == 0 ? other.max : Math.max(max, other.max);
     count += other.count;
     sum += other.sum;
-    min = Math.min(min, other.min);
-    max = Math.max(max, other.max);
   }
 
   public long getCount() {
@@ -32,11 +45,11 @@ public class LongSummaryStatistics implements LongConsumer {
   }
 
   public long getMin() {
-    return min;
+    return count == 0 ? Long.MAX_VALUE : min;
   }
 
   public long getMax() {
-    return max;
+    return count == 0 ? Long.MIN_VALUE : max;
   }
 
   public double getAverage() {
@@ -45,6 +58,6 @@ public class LongSummaryStatistics implements LongConsumer {
 
   public String toString() {
     return String.format("LongSummaryStatistics{count=%d, sum=%d, min=%d, average=%f, max=%d}",
-        count, sum, min, getAverage(), max);
+        count, sum, getMin(), getAverage(), getMax());
   }
 }

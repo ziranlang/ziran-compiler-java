@@ -46,17 +46,34 @@ static size_t open_bracket(Java *j, size_t at) {
   return at;
 }
 
+/* Whether an argument of a constructor can need another form than it has. */
+static int changes_arguments(Java *j, const Name *class) {
+  for (Name *n = lookup(class->members, "new"); n; n = lookup(n->next, "new")) {
+    for (const Name *p = n->arguments; p; p = p->next) {
+      Name *of = class_of(j, p->type);
+      if (!strcmp(p->type, "Number") || (floating(p->type) && big_longs(j)) ||
+          (j->libraries && of && !of->prefix && of->home)) {
+        return 1;
+      }
+    }
+  }
+  return 0;
+}
+
 /* Write the arguments of a constructor call. Returns how many were added. */
 static int construct(Java *j, const char *kind, const char *instance) {
   Name *class = class_of(j, kind);
   size_t start = j->length;
   int lambda, count = count_arguments(j, &lambda), added = 0;
   const char *first = "";
-  if (!class || (!class->prefix && !lambda && !shared_arity(class))) {
+  j->factory = NULL;
+  if (!class || (!class->prefix && !lambda && !shared_arity(class) &&
+                 !changes_arguments(j, class))) {
     argument_list(j, NULL);
   } else {
     j->chosen = NULL;
     typed_call(j, kind, "new", "");
+    j->factory = class->prefix ? j->factory : NULL;
     if (!class->prefix && j->chosen && same_arity(class, j->chosen)) {
       first = format(j, "'$new %d'", j->chosen->steps);
       added++;

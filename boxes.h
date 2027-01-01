@@ -8,7 +8,7 @@ static const char *const box_names[][2] = {
     {"Character", "char"}, {"Boolean", "boolean"}};
 
 static const char box_support[] =
-    "type $Integer=number|null;type $Float=number|null;type $Long=number|null;"
+    "type $Integer=number|null;type $Float=number|null;"
     "type $Double=number|null;type $Short=number|null;type $Byte=number|null;"
     "type $Character=number|null;type $Boolean=boolean|null;"
     "function $null():never{throw new Error('NullPointerException');}"
@@ -86,6 +86,15 @@ static const char *boxed(const char *kind) {
   return kind;
 }
 
+/* The box that a value of type FROM needs as a TARGET of type Number, or nothing. */
+static const char *number_box(Java *j, const char *target, const char *from) {
+  const char *box = unboxed_kind(j, from) ? from : boxed(from);
+  return !strcmp(target, "Number") && !lookup(j->declared_types, target) &&
+                 unboxed_kind(j, box)
+             ? box
+             : NULL;
+}
+
 static int plain_kind(const char *kind) {
   return boxed(kind) != kind;
 }
@@ -133,8 +142,10 @@ static const char *boxed_member(Java *j, size_t start, const char *kind,
     const char *target = values[value - 1][1];
     expect(j, ")");
     if (real && !strcmp(target, "long")) {
-      wrap(j, start, "Math.trunc(", ")");
-    } else if (strcmp(target, "double") && strcmp(target, "long")) {
+      j->longs |= big_longs(j);
+      wrap(j, start, big_longs(j) ? "$toLong(" : "Math.trunc(", ")");
+    } else if ((strcmp(target, "double") && strcmp(target, "long")) ||
+               (!strcmp(target, "double") && !strcmp(plain, "long") && big_longs(j))) {
       convert(j, start, target, plain);
     }
     return target;

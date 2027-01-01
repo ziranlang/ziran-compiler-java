@@ -15,6 +15,70 @@ public class Date implements Comparable<Date> {
     $time = time;
   }
 
+  public Date(int year, int month, int date) {
+    this(year, month, date, 0, 0, 0);
+  }
+
+  public Date(int year, int month, int date, int hours, int minutes) {
+    this(year, month, date, hours, minutes, 0);
+  }
+
+  public Date(int year, int month, int date, int hours, int minutes, int seconds) {
+    set(year + 1900, month, date, hours, minutes, seconds, 0);
+  }
+
+  /** Days since 1970 of a date whose month and day may lie outside their range. */
+  private static double days(int year, int month, int date) {
+    int months = month + 10, years = year + Math.floorDiv(months, 12) - 1;
+    int era = Math.floorDiv(years, 400), rest = years - era * 400;
+    int inYear = (153 * Math.floorMod(months, 12) + 2) / 5;
+    return era * 146097.0 + rest * 365 + rest / 4 - rest / 100 + inYear + date - 719469;
+  }
+
+  /** The moment of a local time. A time that a clock change skips is later by the change. */
+  private void set(int year, int month, int date, int hours, int minutes, int seconds, double rest) {
+    double local = days(year, month, date) * 86400 + hours * 3600.0 + minutes * 60.0 + seconds;
+    double before = offset((local - 86400) * 1000), after = offset((local + 86400) * 1000);
+    double moment = local - before;
+    if (offset(moment * 1000) != before && offset((local - after) * 1000) == after) moment = local - after;
+    $time = (long) (moment * 1000 + rest);
+  }
+
+  private void change(int field, int value) {
+    int[] date = civil();
+    int[] parts = {date[0], date[1], date[2], getHours(), getMinutes(), getSeconds()};
+    parts[field] = value;
+    set(parts[0], parts[1], parts[2], parts[3], parts[4], parts[5], Math.floorMod($time, 1000));
+  }
+
+  public void setYear(int year) {
+    change(0, year + 1900);
+  }
+
+  public void setMonth(int month) {
+    change(1, month);
+  }
+
+  public void setDate(int date) {
+    change(2, date);
+  }
+
+  public void setHours(int hours) {
+    change(3, hours);
+  }
+
+  public void setMinutes(int minutes) {
+    change(4, minutes);
+  }
+
+  public void setSeconds(int seconds) {
+    change(5, seconds);
+  }
+
+  public static long UTC(int year, int month, int date, int hours, int minutes, int seconds) {
+    return (long) ((days(year + 1900, month, date) * 86400 + hours * 3600.0 + minutes * 60.0 + seconds) * 1000);
+  }
+
   private static native double offset(double time);
 
   private static native String zone(double time);
