@@ -39,9 +39,13 @@ static const char *object_member(Java *j, size_t start, const char *kind,
   }
   if (strcmp(kind, "Object") && !lookup(j->type_parameters, kind)) {
     const Name *class = class_of(j, kind);
-    if (!class || class->prefix || class->is_record || class->is_enum ||
-        (class->is_interface && !class->home && !class->members) ||
-        find_member(j, kind, name, 1)) {
+    if (!class || find_member(j, kind, name, 1)) {
+      return NULL;
+    }
+    /* The objects of a library write their own text. */
+    if (class->prefix ? call == 3
+                      : class->is_record || class->is_enum ||
+                            (class->is_interface && !class->home && !class->members)) {
       return NULL;
     }
   }

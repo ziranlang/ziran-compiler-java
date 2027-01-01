@@ -479,6 +479,7 @@ static void catch_clauses(Java *j);
 static void callback_annotation(Java *j, const char *name);
 static void load_library(Java *j, const char *directory);
 static Name *library_class(Java *j, const char *name);
+static int readable(const char *path);
 static void name_in_type(Java *j, Name *class);
 static const char *library_name(Java *j, Name *class);
 static const char *library_storage(Java *j, Name *class, const char *kind);
@@ -759,6 +760,12 @@ static const char *binding_table(Java *j, const char *path, const char *name, si
     if (errno != ENOENT && errno != ENOTDIR) {
       zx_error("cannot open Java binding table %s", path);
     }
+    return target;
+  }
+  if (!strncmp(name, "java.", 5) && !library_class(j, name) &&
+      readable(
+          format(j, "%.*sjava.types", (int)(strrchr(path, '/') + 1 - path), path))) {
+    fclose(file); /* This source does not use that library. */
     return target;
   }
   int matched = 0;
@@ -1632,8 +1639,8 @@ static const char *mapped_type(Java *j, const char *base) {
   }
   if (bean_import && bean_import->type &&
       (bean_type(bean_import->type) || scan_type(bean_import->type) ||
-       tree_type(bean_import->type) || image_type(bean_import->type) ||
-       !strcmp(bean_import->type, "java.io.File"))) {
+       stream_type(bean_import->type) || tree_type(bean_import->type) ||
+       image_type(bean_import->type) || !strcmp(bean_import->type, "java.io.File"))) {
     base = bean_import->type;
   }
   if ((!strcmp(base, "PrintStream") || !strcmp(base, "ByteArrayOutputStream")) &&
@@ -2296,10 +2303,15 @@ static void default_value(Java *j, const char *kind) {
 static void array_initializer(Java *j, const char *element) {
   int reified = reified_array(j, element);
   if (reified) {
-    /* An Object[] can mix unrelated values and arrays of different ranks.
-     * Use the declared element type instead of inferring it from the first item. */
+    /* An Object[] can mix unrelated values and arrays of different ranks, and an array
+     * of a base class different subclasses. Use the declared element type instead of
+     * inferring it from the first item. */
     int object = !strcmp(element, "Object") && !lookup(j->declared_types, element);
-    write_word(j, format(j, object ? "$javaArray<unknown>(%s," : "$javaArray(%s,",
+    const char *type = object ? "<unknown>"
+                       : !strchr(element, '[') && class_of(j, element)
+                           ? format(j, "<%s>", mapped_type(j, element))
+                           : "";
+    write_word(j, format(j, "$javaArray%s(%s,", type,
                          class_object(j, format(j, "%s[]", element))));
   }
   expect(j, "{");
@@ -5758,7 +5770,7 @@ static void statement_body(Java *j) {
           const char *owner = binding && binding->type ? binding->type : kind;
           /* A Buffer local uses the same cursor and storage as its concrete
            * heap view. Preserve opaque SDK types in callback signatures. */
-          if (!strcmp(owner, "java.nio.Buffer")) {
+          if (!strcmp(owner, "java.nio.Buffer") && !(binding && binding->library)) {
             j->buffers = 1;
             write_word(j, ": $HeapBuffer");
           } else if (action) {

@@ -28,6 +28,9 @@ static const char *buffer_call(Java *j) {
       !lookup(j->declared_types, j->l.token.text)) {
     return NULL;
   }
+  if (lookup(j->libraries->classes, "java.nio.Buffer")) {
+    return NULL; /* The buffers of a library that this source uses. */
+  }
   for (int i = 0; types[i]; i++) {
     Lexer look;
     const char *owner = format(j, "java.nio.%sBuffer", types[i]);

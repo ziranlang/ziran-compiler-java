@@ -32,6 +32,21 @@ static const char *library_file(Java *j, const char *name) {
 
 static const char *collection_type(const char *owner);
 
+/* Whether a library that this source uses makes NAME, a class or a whole package. */
+static int made_by_library(Java *j, const char *name) {
+  size_t length = strlen(name);
+  if (strncmp(name, "java.", 5) || library_class(j, name)) {
+    return !strncmp(name, "java.", 5);
+  }
+  for (Name *class = j->libraries->classes;
+       class && length > 2 && !strcmp(name + length - 2, ".*"); class = class->next) {
+    if (!strncmp(class->name, name, length - 1)) {
+      return 1;
+    }
+  }
+  return 0;
+}
+
 static int needs_jdk_types(Java *j, const char *name) {
   if (!strncmp(name, "java.util.", 10) &&
       (!strchr(name + 10, '.') || !strncmp(name + 10, "function.", 9))) {
@@ -41,7 +56,8 @@ static int needs_jdk_types(Java *j, const char *name) {
                                       "org.w3c.", "org.xml.", "android."};
   for (size_t i = 0; i < sizeof other / sizeof *other; i++) {
     if (!strncmp(name, other[i], strlen(other[i]))) {
-      return strncmp(name, "java.lang.", 10) && strncmp(name, "java.io.", 8);
+      return strncmp(name, "java.lang.", 10) && strncmp(name, "java.io.", 8) &&
+             strcmp(name, "java.nio.ByteOrder") && !made_by_library(j, name);
     }
   }
   return 0;
@@ -62,7 +78,10 @@ static int uses_library(Java *j) {
       token_take(&look, "static");
       const char *name = "";
       while (look.token.kind != TOK_END && !token_is(&look, ";")) {
-        name = format(j, "%s%s", name, token_is(&look, ".") ? "." : look.token.text);
+        name = format(j, "%s%s", name,
+                      token_is(&look, ".")   ? "."
+                      : token_is(&look, "*") ? "*"
+                                             : look.token.text);
         lex_next(&look);
       }
       if (needs_jdk_types(j, name)) {
@@ -101,7 +120,7 @@ static const char *shipped_class(Java *j, const char *name) {
 
 /* The source of a class of java.lang, which no import names. */
 static const char *language_class(Java *j, const char *simple) {
-  return !strcmp(simple, "Iterable") && uses_library(j)
-             ? library_path(j, "java/lang/Iterable")
-             : NULL;
+  int shipped =
+      !strcmp(simple, "Enum") || (!strcmp(simple, "Iterable") && uses_library(j));
+  return shipped ? library_path(j, format(j, "java/lang/%s", simple)) : NULL;
 }

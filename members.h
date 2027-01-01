@@ -55,10 +55,14 @@ static void library_rows(Java *j, const char *text, const char *directory) {
     size_t flags = strcspn(row, " ");
     const char *name = row + flags + 1;
     size_t length = strcspn(name, "<|");
-    declare(j, &j->libraries->classes,
-            format(j, "%s%.*s", prefix, (int)length - 1, name + 1), NULL, 0);
+    /* "~" stands for the package of the library. Its tables can also give classes of
+     * the JDK that the library makes itself. */
+    int own = *name == '~';
+    const char *full = piece(j, name + own, length - own);
+    declare(j, &j->libraries->classes, own ? format(j, "%s%s", prefix, full) : full,
+            NULL, 0);
     Name *class = j->libraries->classes;
-    class->prefix = prefix;
+    class->prefix = own ? prefix : piece(j, full, strrchr(full, '.') + 1 - full);
     class->is_interface = *row == 'i';
     class->is_enum = *row == 'e';
     class->container = directory;
@@ -132,10 +136,12 @@ static void load_library(Java *j, const char *directory) {
   library_entries(j, text, directory);
 }
 
-/* A library class by its full name. Only a table for its package is read. */
+/* A library class by its full name. Only a table for its package is read, and for a
+ * class of the JDK the tables of the libraries that this source names. */
 static Name *library_class(Java *j, const char *name) {
-  if (!j->libraries->scanned && strncmp(name, "java.", 5) &&
-      strncmp(name, "javax.", 6) && strncmp(name, "android.", 8)) {
+  int jdk = !strncmp(name, "java.", 5);
+  if (!j->libraries->scanned && strncmp(name, "javax.", 6) &&
+      strncmp(name, "android.", 8)) {
     j->libraries->scanned = 1;
     const char *root = format(j, "%s/modules", j->frontend->compiler_root);
     char **names = NULL;
@@ -158,7 +164,8 @@ static Name *library_class(Java *j, const char *name) {
     free(names);
   }
   for (Name *p = j->libraries->packages; p; p = p->next) {
-    if (!strncmp(name, p->name, strlen(p->name))) {
+    if (jdk ? strstr(j->original->text, p->name) != NULL
+            : !strncmp(name, p->name, strlen(p->name))) {
       load_library(j, p->type);
     }
   }
@@ -1146,12 +1153,12 @@ static Name *import_library(Java *j, Name *class, const char *simple) {
 
 /* Bind each name that only an import of a whole library package can supply. */
 static void wildcard_types(Java *j) {
-  int libraries = 0;
+  int needed = 0;
   for (Name *scope = j->imports; scope; scope = scope->next) {
     library_class(j, format(j, "%s.", scope->name));
-    libraries |= j->libraries->classes != NULL;
+    needed |= j->libraries->classes != NULL || !strncmp(scope->name, "java.", 5);
   }
-  if (!libraries) {
+  if (!needed) {
     return;
   }
   Name *seen = NULL;
@@ -1182,8 +1189,16 @@ static void wildcard_types(Java *j) {
       continue;
     }
     for (Name *scope = j->imports; scope; scope = scope->next) {
-      Name *class =
-          lookup(j->libraries->classes, format(j, "%s.%s", scope->name, name));
+      const char *full = format(j, "%s.%s", scope->name, name);
+      Name *class = lookup(j->libraries->classes, full);
+      if (!class && !strncmp(full, "java.", 5) && !library_file(j, full) &&
+          sdk_class(j, full)) {
+        Name *members = NULL;
+        binding(j, full, name, at, &members);
+        declare(j, &j->declared_types, name, full, 0);
+        j->declared_types->members = members;
+        break;
+      }
       if (class) {
         Name *members = NULL;
         binding(j, class->name, name, at, &members);

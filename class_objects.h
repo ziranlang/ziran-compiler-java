@@ -432,6 +432,11 @@ static void reflect_class(Java *j, Name *item) {
       write_word(j, format(j, "%s.parent = '%s';", item->type, binary_name(j, base)));
     }
   }
+  if (class->prefix && class->is_enum && class->type) {
+    write_word(j, format(j, "%s.constants = () => %s.values();", item->type,
+                         library_value(j, class)));
+    return;
+  }
   int created = j->libraries->classes || java_program(j, j->original->path) > 1 ||
                 asks(j, "newInstance");
   if (class->prefix || class->is_interface || class->is_annotation || class->is_local ||
