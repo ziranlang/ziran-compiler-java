@@ -190,6 +190,10 @@ static const JavaFn *function_type(const char *type) {
   return NULL;
 }
 
+static int function_name(const char *type) {
+  return function_type(type) != NULL;
+}
+
 /* The length of a type argument, up to the comma or bracket that ends it. */
 static size_t argument_length(const char *p) {
   unsigned depth = 0;
@@ -200,6 +204,8 @@ static size_t argument_length(const char *p) {
   }
   return n;
 }
+
+static const char *java_argument(Java *j, const char *actual);
 
 static const char *fn_arg(Java *j, const char *decl, const char *value) {
   if (value && !strcmp(value, "long")) {
@@ -221,7 +227,7 @@ static const char *fn_arg(Java *j, const char *decl, const char *value) {
     p++;
   }
   const char *type = source_text(j->l.source->arena, p, argument_length(p));
-  return !strcmp(type, "string") ? "String" : type;
+  return java_argument(j, type);
 }
 
 static Name *fn_descriptor(Java *j, const char *target, const JavaFn *fn) {

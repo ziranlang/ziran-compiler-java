@@ -5,17 +5,19 @@
  * more of java.util, for strings only and with types of the JDK around it. A file
  * that needs that one keeps it for all of its collections. */
 
-static const char *library_file(Java *j, const char *name) {
-  if (strncmp(name, "java.util.", 10) || strchr(name + 10, '.')) {
-    return NULL;
-  }
+static const char *library_path(Java *j, const char *path) {
   const char *root = j->frontend->compiler_root;
   const char *file =
-      root ? format(j, "%s/src/compiler/frontends/java/library/java/util/%s.java", root,
-                    name + 10)
+      root ? format(j, "%s/src/compiler/frontends/java/library/%s.java", root, path)
            : NULL;
   HostFileInfo status;
   return file && !host_stat(file, 1, &status) && status.kind == HOST_FILE ? file : NULL;
+}
+
+static const char *library_file(Java *j, const char *name) {
+  return strncmp(name, "java.util.", 10) || strchr(name + 10, '.')
+             ? NULL
+             : library_path(j, format(j, "java/util/%s", name + 10));
 }
 
 static const char *collection_type(const char *owner);

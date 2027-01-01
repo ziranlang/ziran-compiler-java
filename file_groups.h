@@ -9,6 +9,7 @@ typedef struct JavaFile {
   const char *file;
   unsigned index, low, size;
   int stacked, placed;
+  int asks_classes, library; /* Class literals or getClass, and bound libraries. */
 } JavaFile;
 
 static JavaFile *known_file(Java *j, const char *file) {
@@ -26,7 +27,7 @@ static void add_file(Java *j, Name **files, const char *file, const char *from) 
 }
 
 /* The other files whose classes a file names. */
-static Name *used_files(Java *j, const char *file) {
+static Name *used_files(Java *j, const char *file, int *asks_classes) {
   Java *unit = file_header(j, file);
   Name *files = NULL, *seen = NULL;
   for (Name *class = unit->declared_types; class; class = class->next) {
@@ -39,6 +40,9 @@ static Name *used_files(Java *j, const char *file) {
       declare(j, &seen, name, NULL, 0);
       add_file(j, &files, class_file(unit, name), file);
     }
+    *asks_classes |=
+        token_is(&unit->l, "getClass") ||
+        (selector && (token_is(&unit->l, "class") || token_is(&unit->l, "forName")));
     selector = token_is(&unit->l, ".");
     lex_next(&unit->l);
   }
@@ -120,7 +124,7 @@ static JavaFile *visit_file(Java *j, const char *file, JavaFile **stack,
                      .size = 1,
                      .stacked = 1};
   j->frontend->java_files = *stack = node;
-  for (Name *use = used_files(j, file); use; use = use->next) {
+  for (Name *use = used_files(j, file, &node->asks_classes); use; use = use->next) {
     JavaFile *other = known_file(j, use->name);
     if (!other) {
       other = visit_file(j, use->name, stack, count);
@@ -129,6 +133,7 @@ static JavaFile *visit_file(Java *j, const char *file, JavaFile **stack,
       node->low = other->index < node->low ? other->index : node->low;
     }
   }
+  node->library = j->libraries->classes != NULL;
   if (node->low == node->index) {
     close_group(j, node, stack);
   }
@@ -143,6 +148,23 @@ static JavaFile *java_file(Java *j, const char *file) {
     return known;
   }
   return visit_file(j, file, &stack, &count);
+}
+
+/* Whether a file of the program asks for classes: 2 if it uses a bound library also.
+ * The classes of the Java library itself stay as they are. */
+static int java_program(Java *j, const char *file) {
+  int asks = 0, library = 0;
+  const char *root = j->frontend->compiler_root;
+  const char *own =
+      format(j, "%s/src/compiler/frontends/java/library/", root ? root : "");
+  if (!file || !known_file(j, file) || !strncmp(file, own, strlen(own))) {
+    return 0;
+  }
+  for (JavaFile *known = j->frontend->java_files; known; known = known->next) {
+    asks |= known->asks_classes && strncmp(known->file, own, strlen(own));
+    library |= known->library;
+  }
+  return asks ? 1 + library : 0;
 }
 
 static int same_group(Java *j, const char *file) {
@@ -192,7 +214,8 @@ static void start_file(Java *j, Source *original) {
   *j->spelled = (Spellings){0};
   j->package = j->owner = j->entry = j->view = j->result = j->expected = NULL;
   j->members = j->locals = j->declared_types = j->type_parameters = NULL;
-  j->bound_types = j->units = j->own_names = j->last_class = j->chosen = NULL;
+  j->local_names = j->bound_types = j->units = j->own_names = j->last_class =
+      j->chosen = NULL;
   j->imports = j->static_imports = j->patterns = j->qualified = NULL;
   j->descriptor = j->annotations = j->import_aliases = NULL;
   j->references = NULL;
@@ -242,6 +265,7 @@ static void compile_group(Java *j, Arena *parent) {
     }
     start_file(j, original);
     java_translate(j);
+    describe_classes(j);
     package_imports(j);
     library_imports(j);
     for (Name *class = j->units; class; class = class->next) {

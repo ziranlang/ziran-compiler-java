@@ -1,6 +1,6 @@
 /* The generated masks describe direct superclass delegation all the way to
  * Throwable. Specialized exception constructors are not covered by this path. */
-typedef struct {
+typedef struct ThrowableType {
   const char *name;
   unsigned signatures;
 } ThrowableType;

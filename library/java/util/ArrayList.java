@@ -23,8 +23,13 @@ public class ArrayList<E> extends AbstractList<E> {
     count = items.length;
   }
 
-  /** What Arrays.asList gives: a list that writes through to the array. */
+  /** What Arrays.asList gives for single values: a list of a fixed size. */
   static <T> List<T> asList(T... values) {
+    return asList$array(values);
+  }
+
+  /** The same for an array: changes of the list and of the array are seen in both. */
+  static <T> List<T> asList$array(T[] values) {
     ArrayList<T> out = new ArrayList<T>(0);
     out.items = values;
     out.count = values.length;

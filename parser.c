@@ -68,7 +68,7 @@ typedef struct Name {
   int lazy, steps;
   struct Name *components, *permitted, *nested, *outer, *captures;
   struct Name *inner; /* Its classes, known before their own bodies are read. */
-  const char *simple;
+  const char *simple, *binary; /* BINARY names a local class as the JDK does. */
   Deferred *deferred, *starts; /* Delayed members, and each constructor's name. */
   struct Name *annotations;
   int is_annotation, retained, inherited;
@@ -122,12 +122,12 @@ typedef struct Java {
   size_t length, capacity, consumed;
   const char *owner, *entry, *view, *result, *package;
   Name *members, *locals, *declared_types, *type_parameters;
-  Name *bound_types;
+  Name *bound_types, *local_names;
   Name *units;
   Libraries *libraries;
   Spellings *spelled;
   int float_text, grids, boxes, longs, system, error_text, own_errors, prints;
-  int comparisons, formats;
+  int comparisons, formats, console;
   size_t helpers;         /* The length of the text put before the program. */
   int library_sources;    /* 1: java.util comes from library/, 2: it does not. */
   struct JavaFile *group; /* The files that this module joins, see file_groups.h. */
@@ -464,6 +464,8 @@ static const char *unboxed_kind(Java *j, const char *kind);
 static const char *interface_call(Java *j);
 static const char *caught_member(Java *j, size_t start, const char *name);
 static const char *throwable_base(Java *j, Name *class, int *direct);
+static const char *throwable_named(Java *j, const char *kind);
+static const char *caught_test(Java *j, const char *error, const char *name);
 static int several_catches(Java *j);
 static void catch_clauses(Java *j);
 static void callback_annotation(Java *j, const char *name);
@@ -1095,6 +1097,33 @@ static void util_names(Java *j) {
   }
 }
 
+static int declares_class(Java *j, const char *simple);
+static int function_name(const char *type);
+typedef struct ThrowableType ThrowableType;
+static const ThrowableType *throwable_type(const char *name);
+
+/* The functional interfaces and the exceptions of a PACKAGE that this source names. */
+static void package_names(Java *j, const char *package) {
+  int selector = 0;
+  for (Lexer scan = j->l; scan.token.kind != TOK_END; lex_next(&scan)) {
+    const char *simple = scan.token.text;
+    size_t at = scan.token.start;
+    int named = scan.token.kind == TOK_NAME && !selector;
+    selector = token_is(&scan, ".");
+    const char *name = named ? format(j, "%s.%s", package, simple) : "";
+    if ((!function_name(name) && !throwable_type(name)) ||
+        lookup(j->declared_types, simple) || declares_class(j, simple) ||
+        source_import(j, j->package ? format(j, "%s.%s", j->package, simple) : simple,
+                      at)) {
+      continue;
+    }
+    Name *members = NULL;
+    binding(j, name, simple, at, &members);
+    declare(j, &j->declared_types, simple, name, 0);
+    j->declared_types->members = members;
+  }
+}
+
 static void path(Java *j, int imported) {
   int is_static = imported && take(j, "static");
   size_t at = j->l.token.start;
@@ -1106,6 +1135,7 @@ static void path(Java *j, int imported) {
       if (!strcmp(name, "java.util")) {
         util_names(j);
       }
+      package_names(j, name);
       goal_imports(j, &j->declared_types, name);
       exercise_imports(j, &j->declared_types, name);
       health_sample_imports(j, &j->declared_types, name);
@@ -1960,6 +1990,11 @@ static const char *parameterized(Java *j, const char *name, int declaration) {
   const char *simple = strrchr(name, '$');
   int library = !declaration && ((declared && declared->library) ||
                                  lookup(j->own_names, simple ? simple + 1 : name));
+  if (!declaration && !library && token_is(&j->l, "<")) {
+    /* The arguments of a class with Java source keep their Java names as well. */
+    const Name *class = class_of(j, name);
+    library = class && class->home;
+  }
   if (!declaration && !library) {
     name = imported_type(j, name);
   }
@@ -2001,6 +2036,7 @@ static const char *parameterized(Java *j, const char *name, int declaration) {
       declare(j, &j->type_parameters, arg, NULL, 0);
       if (take(j, "extends")) {
         Name *parameter = j->type_parameters;
+        qualify(j);
         reference(j, 0);
         const char *bound = identifier(j);
         if (token_is(&j->l, "<")) {
@@ -2222,6 +2258,7 @@ static const char *number_literal(Java *j, Token t) {
 }
 
 static const char *class_object(Java *j, const char *name);
+static int java_program(Java *j, const char *file);
 
 static int reified_array(Java *j, const char *element) {
   return j->class_objects || (!integral(element) && strcmp(element, "long") &&
@@ -2390,7 +2427,9 @@ static const char float_support[] =
 
 /* The function that a numeric kind needs to become text, with its parenthesis. */
 static const char *text_function(Java *j, const char *kind) {
-  if (!strcmp(kind, "$caught")) {
+  int direct;
+  if (!strcmp(kind, "$caught") || throwable_named(j, kind) ||
+      throwable_base(j, class_of(j, kind), &direct)) {
     j->error_text = 1;
     return "$errorText(";
   }
@@ -2735,8 +2774,16 @@ static const char *type_test(Java *j, const char *name) {
                   class_marker(j, name, 0));
   }
   const char *base = source_text(j->l.source->arena, name, strcspn(name, "<"));
-  return format(j, "typeof value === 'object' && value !== null && %s in value",
-                class_marker(j, base, 0));
+  const char *mark = class_marker(j, base, 0);
+  const char *throwable = throwable_named(j, base);
+  if (throwable) {
+    /* The errors of the engine have no marks. */
+    return format(j,
+                  "typeof value === 'object' && value !== null && (%s in value || "
+                  "value instanceof Error && %s)",
+                  mark, caught_test(j, "value", throwable));
+  }
+  return format(j, "typeof value === 'object' && value !== null && %s in value", mark);
 }
 
 static const char java_marks[] = ".{}\"'/\\`";
@@ -2811,6 +2858,7 @@ static const char *fn_static(Java *j) {
 #include "bit_sets.h"
 #include "hex_format.h"
 #include "string_format.h"
+#include "console.h"
 #include "java_text.h"
 #include "objects.h"
 #include "network_values.h"
@@ -3636,13 +3684,17 @@ static const char *operand(Java *j, int *bounded) {
   } else if (token_is(&j->l, "ServiceLoader") &&
              !lookup(j->declared_types, "ServiceLoader") && after(j, ".")) {
     service_loader(j);
+  } else if (token_is(&j->l, "getClass") && after(j, "(")) {
+    next(j);
+    write_word(j, "this");
+    kind = object_class(j, primary_start, j->owner, 0);
   } else if (literal_ahead(j)) {
     reference(j, 1);
     const char *name = type(j);
     expect(j, ".");
     expect(j, "class");
     write_word(j, class_object(j, name));
-    kind = "Class";
+    kind = format(j, "Class<%s>", boxed(name));
   } else if (token_is(&j->l, "Class") && !lookup(j->declared_types, "Class") &&
              after(j, ".")) {
     next(j);
@@ -3973,21 +4025,12 @@ static const char *operand(Java *j, int *bounded) {
       j->redirect = 1;
       write_word(j, "$setOut");
       arguments(j);
+    } else if (take(j, "err")) {
+      print_call(j, 1);
     } else {
       expect(j, "out");
-      if (!j->redirect && take(j, ".")) {
-        expect(j, "println");
-        write_word(j, "$println(");
-        expect(j, "(");
-        if (!token_is(&j->l, ")")) {
-          size_t start = j->length;
-          const char *printed = operation(j, 2);
-          if (!number_text(j, start, printed) && j->vectors) {
-            wrap(j, start, "$vectorPrint(", ")");
-          }
-        }
-        expect(j, ")");
-        write_word(j, ")");
+      if (!j->redirect && token_is(&j->l, ".")) {
+        print_call(j, 0);
       } else {
         j->redirect = 1;
         write_word(j, "$out");
@@ -4130,6 +4173,12 @@ static const char *operand(Java *j, int *bounded) {
        * Subsequent members operate on the value returned by that export. */
       int instance = !type_qualifier;
       type_qualifier = 0;
+      if (token_is(&j->l, "(") && (!strcmp(name, "getClass") ||
+                                   (!strcmp(name, "getDeclaringClass") &&
+                                    class_of(j, kind) && class_of(j, kind)->is_enum))) {
+        kind = object_class(j, primary_start, kind, name[3] == 'D');
+        continue;
+      }
       if (instance &&
           (!strcmp(kind, "java.lang.TypeNotPresentException") ||
            !strcmp(kind, "TypeNotPresentException")) &&
@@ -4345,18 +4394,9 @@ static const char *operand(Java *j, int *bounded) {
       if (instance && !strcmp(kind, "$jdkLocale") && token_is(&j->l, "(")) {
         j->locales = 1;
       }
-      if (instance && !strcmp(name, "getClass") && take(j, "(")) {
-        expect(j, ")");
-        class_object(j, "String");
-        wrap(j, primary_start, "$getClass(", ")");
-        kind = "Class";
-        continue;
-      }
-      if (instance && (!strcmp(kind, "Class") || !strncmp(kind, "Class<", 6)) &&
-          !strcmp(name, "getName") && take(j, "(")) {
-        expect(j, ")");
-        write_word(j, ".getName()");
-        kind = "String";
+      const char *answer = instance ? class_answer(kind, name) : NULL;
+      if (answer && token_is(&j->l, "(")) {
+        kind = ask_class(j, primary_start, kind, name, answer);
         continue;
       }
       if (!strcmp(name, "this") && j->descriptor->outer &&
@@ -4638,6 +4678,7 @@ static const char *operand(Java *j, int *bounded) {
  * The tested expression must run exactly once, including for null. */
 static const char *class_marker(Java *j, const char *name, int declaration) {
   Name *import = declaration ? NULL : reified_declaration(j, name);
+  Name *local = declaration ? j->descriptor : import;
   const char *package = awt_callback_type(name) ? NULL : j->package;
   Name *class = declaration ? NULL : class_of(j, name);
   if (class && class->home) {
@@ -4646,6 +4687,8 @@ static const char *class_marker(Java *j, const char *name, int declaration) {
   } else if (import && import->type) {
     package = NULL;
     name = import->type;
+  } else if (local && local->binary) {
+    name = local->binary;
   }
   size_t length = strlen(name) + (package ? strlen(package) : 0) + 20;
   char *marker = source_alloc(j->l.source->arena, length);
@@ -4706,6 +4749,10 @@ static Name *functional_method(Java *j, const char *target) {
   }
   const char *raw = source_text(j->l.source->arena, target, strcspn(target, "<"));
   Name *descriptor = lookup(j->declared_types, raw);
+  fn = descriptor ? function_type(descriptor->type) : NULL;
+  if (fn) {
+    return fn_descriptor(j, target, fn);
+  }
   if (!descriptor || !descriptor->functional || !descriptor->functional->thrown) {
     Name *single = interface_method(j, target);
     if (single) {
@@ -4773,7 +4820,10 @@ static const char *record_pattern(Java *j, const char *left, const char *tested,
 
 /* A null that is a whole branch takes the type of the other branch. */
 static int typed_null(Java *j, const char *kind) {
-  return class_of(j, kind) || unboxed_kind(j, kind);
+  size_t length = strlen(kind);
+  return class_of(j, kind) || unboxed_kind(j, kind) || !strcmp(kind, "String") ||
+         (length > 2 && !strcmp(kind + length - 2, "[]")) ||
+         !strcmp(kind, "StringBuilder");
 }
 
 static int null_branch(Java *j) {
@@ -5570,9 +5620,10 @@ static void statement_body(Java *j) {
                    variable, variable, variable, variable));
       }
     } else if (strcmp(caught, "Exception") && strcmp(caught, "RuntimeException")) {
-      if (!throwable_type(format(j, "java.lang.%s", caught))) {
+      if (!throwable_named(j, caught)) {
         error(j, "unsupported exception type");
       }
+      const char *simple = strrchr(caught, '.');
       if (!strcmp(caught, "StackOverflowError")) {
         /* The engine throws this one, with its own text. */
         write_word(j,
@@ -5583,7 +5634,7 @@ static void statement_body(Java *j) {
       } else {
         j->typed_catches = 1;
         write_word(j, format(j, "if (!$javaCatches(%s, '%s')) throw %s;", variable,
-                             caught, variable));
+                             simple ? simple + 1 : caught, variable));
       }
     }
     expect(j, ")");
@@ -6611,6 +6662,10 @@ static void class_declaration(Java *j, Name *nested, int local, const char *anon
   j->descriptor->simple = simple;
   j->descriptor->lexical = scope.descriptor;
   j->descriptor->is_local = local && !nested;
+  j->descriptor->is_abstract = open;
+  if (!nested && scope.descriptor && (local || anonymous)) {
+    j->descriptor->binary = local_binary(j, scope.descriptor, anonymous ? "" : simple);
+  }
   j->descriptor->self = ++j->serial;
   if (!anonymous) {
     j->descriptor->annotations = j->annotations;
@@ -6822,6 +6877,10 @@ static void class_declaration(Java *j, Name *nested, int local, const char *anon
         format(j, "'[[initialize:%s]]' = (() => { %s.$initialize(); return true; })();",
                j->owner, j->owner));
   }
+  int classes = j->class_objects || java_program(j, j->original->path);
+  if (classes && interface && !j->descriptor->is_local) {
+    class_object(j, j->owner);
+  }
   if (!interface) {
     for (Name *n = interfaces; n; n = n->next) {
       if (j->source_visitors) {
@@ -6830,10 +6889,11 @@ static void class_declaration(Java *j, Name *nested, int local, const char *anon
     }
     Name *written = NULL;
     interface_markers(j, j, interfaces, &written, 0);
-    if (j->class_objects) {
+    if (classes) {
       /* Reflection metadata is internal. Its recursive descriptor shape is not
        * part of the instance contract a separately compiled client consumes. */
-      write_word(j, format(j, "$javaClass?: unknown = %s;", class_object(j, j->owner)));
+      write_word(j, format(j, "$javaClass?: unknown = %s;",
+                           j->descriptor->binary ? "null" : class_object(j, j->owner)));
     }
     write_word(j, class_marker(j, j->owner, 1));
     write_word(j, "= true;");
@@ -7105,6 +7165,7 @@ static Node *java_parse(Frontend *frontend, Source *source, const char **files,
     android_type_test(&j, literal->name);
   }
   if (!j.group) {
+    describe_classes(&j);
     package_imports(&j);
     library_imports(&j);
   }
@@ -7342,6 +7403,14 @@ static Node *java_parse(Frontend *frontend, Source *source, const char **files,
   if (j.arrays) {
     wrap(&j, 0, arrays_support, "");
   }
+  if (j.console && frontend->compiler_root) {
+    wrap(&j, 0,
+         format(&j,
+                "import { java_print as $print } from "
+                "\"%s/src/compiler/frontends/java/console.c\"; ",
+                frontend->compiler_root),
+         "");
+  }
   if (j.numeric) {
     const char *root = frontend->compiler_root;
     if (!root || !*root) {
@@ -7405,6 +7474,7 @@ static Node *java_parse(Frontend *frontend, Source *source, const char **files,
   emit_view_size(&j);
   emit_sdk_enums(&j);
   emit_class_objects(&j);
+  class_table(&j);
   if (j.finalization) {
     finalization_roots(&j);
   }

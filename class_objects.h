@@ -1,16 +1,20 @@
-/* One descriptor per reified type in a compilation unit. A reference array
- * keeps its allocation-time component even through a covariant alias. */
+/* One descriptor per reified type in a program. A reference array keeps its
+ * allocation-time component even through a covariant alias. The module of
+ * library/java/lang/ClassTable.java holds this code for all files of a program. */
 static const char class_support[] =
-    "class $JavaClass { "
+    "export class $JavaClass { "
     /* SDK callback contracts use this nominal type for Class<?> filters. */
     "  $java_lang_Class!:never; "
     "  name: string; component: $JavaClass | null; accepts: (v: unknown) => boolean; "
-    "  primitiveCode: string; modifiers: number; "
+    /* PARENT is the name of the superclass and PARENTS of all supertypes. */
+    "  primitiveCode: string; modifiers: number; form: string; "
+    "  parent: string | null = null; parents: string[] | null = null; "
     "  constructor(name: string, component: $JavaClass | null, code: string, "
     "modifiers: number, test: (v: unknown) => "
-    "boolean) { "
+    "boolean, form: string) { "
     "    this.name = name; this.component = component; this.accepts = test; "
     "    this.primitiveCode = code; this.modifiers = modifiers; "
+    "    this.form = form; "
     "  } "
     "  annotations: Map<string, number[]> = new Map<string, number[]>(); "
     "  containers: Map<string, string> = new Map<string, string>(); "
@@ -47,9 +51,10 @@ static const char class_support[] =
     "  bootstrap = false; "
     "  initialize: (() => void) | null = null; "
     "  create: (() => any) | null = null; fieldTypes: any = null; "
-    "  elementTypes: any = null; "
+    "  elementTypes: any = null; constants: (() => any[]) | null = null; "
     "  getClassLoader(): any { return this.bootstrap ? null : $applicationLoader; } "
-    "  getModule() { return $javaModule; } "
+    "  module: any = null; "
+    "  getModule() { return this.module; } "
     "  getModifiers(): number { if(this.modifiers < 0) throw new "
     "Error('Missing class modifiers'); return this.modifiers; } "
     "  getName(): string { return this.name; } "
@@ -68,34 +73,114 @@ static const char class_support[] =
     "    return 'L' + this.name.split('.').join('/') + ';'; "
     "  } "
     "  isArray(): boolean { return this.component !== null; } "
-    "  componentType(): $JavaClass | null { return this.component; } "
-    "  getComponentType(): $JavaClass | null { return this.component; } "
+    "  componentType(): any { return this.component; } "
+    "  getComponentType(): any { return this.component; } "
     "  isInstance(value: unknown): boolean { return this.accepts(value); } "
+    "  getSimpleName(): string { "
+    "    if (this.component) return this.component.getSimpleName() + '[]'; "
+    "    const n = this.name; "
+    "    let i = Math.max(n.lastIndexOf('.'), n.lastIndexOf('$')) + 1; "
+    "    while (n.charCodeAt(i) >= 48 && n.charCodeAt(i) < 58) i++; "
+    "    return n.substring(i); "
+    "  } "
+    "  getCanonicalName(): string | null { "
+    "    if (this.component) { const c = this.component.getCanonicalName(); "
+    "return c === null ? c : c + '[]'; } "
+    "    const code = this.name.charCodeAt(this.name.lastIndexOf('$') + 1); "
+    "    return this.name.indexOf('$') >= 0 && code >= 48 && code < 58 ? null : "
+    "this.name.split('$').join('.'); "
+    "  } "
+    "  isInterface(): boolean { "
+    "    return this.form === 'interface' || this.modifiers > 0 && "
+    "(this.modifiers & 512) > 0; "
+    "  } "
+    "  isEnum(): boolean { return this.form === 'enum'; } "
+    "  isRecord(): boolean { return this.form === 'record'; } "
+    "  toString(): string { "
+    "    return (this.isPrimitive() ? '' : this.isInterface() ? 'interface ' : "
+    "'class ') + this.name; "
+    "  } "
+    "  getSuperclass(): any { "
+    "    if (this.isInterface() || this.isPrimitive() || this.name === "
+    "'java.lang.Object') return null; "
+    "    if (this.component) return $findClass('java.lang.Object'); "
+    "    if (this.parent === null) throw new Error('Missing superclass of ' + "
+    "this.name); "
+    "    return $findClass(this.parent); "
+    "  } "
+    "  isAssignableFrom(t: $JavaClass): boolean { "
+    "    if (this === t) return true; if (t.isPrimitive()) return false; "
+    "    if (this.name === 'java.lang.Object') return true; "
+    "    if (this.component && t.component) return "
+    "this.component.isAssignableFrom(t.component); "
+    "    if (t.component) return false; "
+    "    if (!t.parents) throw new Error('Missing supertypes of ' + t.name); "
+    "    return t.parents.indexOf(this.name) >= 0; "
+    "  } "
+    "  cast(value: any): any { "
+    "    if (value != null && !this.accepts(value)) throw new "
+    "Error('ClassCastException'); return value; "
+    "  } "
+    "  getEnumConstants(): any { return this.constants ? this.constants() : null; } "
+    "  getDeclaredConstructor(): $JavaClass { "
+    "    if (!this.create) throw new Error('NoSuchMethodException'); return this; "
+    "  } "
+    "  getConstructor(): $JavaClass { return this.getDeclaredConstructor(); } "
+    "  newInstance(): any { "
+    "    if (!this.create) throw new Error('InstantiationException'); "
+    "    return this.create(); "
+    "  } "
     "} ";
 
+/* An object knows its class if a file of the program asks for classes. The markers of
+ * any other object name its class and supertypes, the class last. */
 static const char class_registry[] =
     "const $javaTypes = new Map<string, $JavaClass>(); "
+    "export function $class(name: string, component: $JavaClass | null, code: string, "
+    "modifiers: number, test: (v: unknown) => boolean, form: string): $JavaClass { "
+    "  const known = $javaTypes.get(name); "
+    "  if (known) { if (known.modifiers < 0) known.modifiers = modifiers; "
+    "if (!known.form) known.form = form; return known; } "
+    "  const made = new $JavaClass(name, component, code, modifiers, test, form); "
+    "  $javaTypes.set(name, made); return made; "
+    "} "
+    "export function $namedClass(name: string): $JavaClass { "
+    "  return $class(name, null, '', -1, (value: any) => $getClass(value).name === "
+    "name, ''); "
+    "} "
+    "function $markedClass(v: any): $JavaClass { "
+    "  if (typeof v.typeName === 'string') return $namedClass(v.typeName); "
+    "  let name = ''; const parents: string[] = []; "
+    "  for (const key in v) if (key.startsWith('[[java:')) { "
+    "    if (name) parents.push(name); name = key.substring(7, key.length - 2); } "
+    "  const library = !name; if (library) name = v.__gdxConcreteClass; "
+    "  if (!name) throw new Error('ClassNotFoundException'); "
+    "  const mark = '[[java:' + name + ']]'; "
+    "  const cls = $class(name, null, '', -1, (value: any) => typeof value === "
+    "'object' && value !== null && mark in value, ''); "
+    "  if (!library) { if (!cls.parents) cls.parents = parents; v.$javaClass = cls; } "
+    "  return cls; "
+    "} "
     "const $applicationLoader = { loadClass: (name: string) => $findClass(name) }; "
-    "function $findClass(name: string): $JavaClass { "
+    "export function $findClass(name: string): $JavaClass { "
     "  const cls = $javaTypes.get(name); "
     "  if (!cls) throw new Error('ClassNotFoundException'); return cls; "
     "} "
-    "function $forName(name: string): $JavaClass { "
+    "export function $forName(name: string): $JavaClass { "
     "  const cls = $findClass(name); const init = cls.initialize; if (init) init(); "
     "return cls; "
     "} "
     "const $javaArrays = new WeakMap<object, $JavaClass>(); "
-    "function $javaArray<T>(type: $JavaClass, a: T[]): T[] { "
+    "export function $javaArray<T>(type: $JavaClass, a: T[]): T[] { "
     "  $javaArrays.set(a, type); return a; "
     "} "
-    "function $getClass(v: any): $JavaClass { "
+    "export function $getClass(v: any): $JavaClass { "
     "  if (v == null) throw new Error('NullPointerException'); "
     "  if (typeof v === 'string') return $findClass('java.lang.String'); "
-    "  const cls = $javaArrays.get(v); if (cls) return cls; "
-    "  if (!v.$javaClass) throw new Error('ClassNotFoundException'); return "
-    "v.$javaClass; "
+    "  if (typeof v === 'boolean') return $findClass('java.lang.Boolean'); "
+    "  return v.$javaClass || $javaArrays.get(v) || $markedClass(v); "
     "} "
-    "function $checkedStore<T>(a: object, v: T): T { "
+    "export function $checkedStore<T>(a: object, v: T): T { "
     "  const type = $javaArrays.get(a); "
     "  if (type && type.component && v != null && !type.component.accepts(v)) "
     "    throw new Error('ArrayStoreException'); return v as T; "
@@ -129,6 +214,10 @@ static const char *binary_name(Java *j, const char *name) {
   if (sdk) {
     return sdk->binary;
   }
+  const char *throwable = throwable_named(j, name);
+  if (throwable) {
+    return throwable;
+  }
   const Name *class = class_of(j, name);
   if (class && class->home) {
     const char *package = class->home->package;
@@ -138,6 +227,7 @@ static const char *binary_name(Java *j, const char *name) {
   if (descriptor && descriptor->type) {
     return descriptor->type;
   }
+  name = descriptor && descriptor->binary ? descriptor->binary : name;
   if (!descriptor &&
       (!strcmp(name, "String") || !strcmp(name, "Integer") || !strcmp(name, "Object") ||
        !strcmp(name, "Float") || !strcmp(name, "Double") || !strcmp(name, "Long") ||
@@ -146,6 +236,19 @@ static const char *binary_name(Java *j, const char *name) {
     return format(j, "java.lang.%s", name);
   }
   return j->package ? format(j, "%s.%s", j->package, name) : name;
+}
+
+/* The JDK numbers the local classes of one name inside each class. */
+static const char *local_binary(Java *j, const Name *outer, const char *simple) {
+  const char *name;
+  for (int i = 1;; i++) {
+    name = format(j, "%s$%d%s", outer->binary ? outer->binary : outer->name, i, simple);
+    if (!lookup(j->local_names, name)) {
+      break;
+    }
+  }
+  declare(j, &j->local_names, name, NULL, 0);
+  return j->local_names->name;
 }
 
 /* The description of a nested class has its name with points. */
@@ -170,6 +273,12 @@ static const char *class_object(Java *j, const char *name) {
   const char *key = format(j, "$class%u", ++j->serial);
   declare(j, &j->literals, name, key, 0);
   j->literals->base = component;
+  Name *local = lookup(j->declared_types, name);
+  if (local && local->binary) {
+    /* The name of a local class is unknown after its block. */
+    j->literals->binary = binary_name(j, name);
+    j->literals->container = type_test(j, name);
+  }
   return key;
 }
 
@@ -260,31 +369,78 @@ static const char *reflected_kind(Java *j, const char *kind) {
   return class->prefix ? format(j, "'%s'", class->name) : class_object(j, class->name);
 }
 
+/* The names of all supertypes of KIND, each in quotes. */
+static const char *parent_names(Java *j, const char *kind, const char *names,
+                                unsigned depth) {
+  Name *class = class_of(j, kind);
+  if (!class || depth > 60) {
+    return names;
+  }
+  const char *base = class->base ? seen_kind(j, class, class->base) : NULL;
+  if (base) {
+    names =
+        format(j, "%s'%s',", names, binary_name(j, piece(j, base, strcspn(base, "<"))));
+    names = parent_names(j, base, names, depth + 1);
+  }
+  for (Name *i = class->interfaces; i; i = i->next) {
+    const char *kind = seen_kind(j, class, i->name);
+    names =
+        format(j, "%s'%s',", names, binary_name(j, piece(j, kind, strcspn(kind, "<"))));
+    names = parent_names(j, kind, names, depth + 1);
+  }
+  return names;
+}
+
+static int asks(Java *j, const char *name) {
+  return strstr(j->original->text, name) != NULL;
+}
+
 /* What a library needs to create an object of this class and to fill its fields. */
 static void reflect_class(Java *j, Name *item) {
-  Name *class = lookup(j->declared_types, item->name);
-  if (!class || class->library || class->is_interface || class->is_enum ||
-      class->is_local) {
+  Name *class = strchr(item->name, '[') ? NULL : class_of(j, item->name);
+  if (!class) {
     return;
   }
-  Name *unit = lookup(j->units, class->name);
-  if (!class->outer && !class->is_record && !(unit && unit->is_abstract) &&
+  if (asks(j, "getSuperclass") || asks(j, "isAssignableFrom")) {
+    const char *base = class->base ? seen_kind(j, class, class->base) : "Object";
+    base = class->is_interface ? NULL : piece(j, base, strcspn(base, "<"));
+    write_word(j, format(j, "%s.parents = [%s];", item->type,
+                         parent_names(j, item->name, "", 0)));
+    if (base) {
+      class_object(j, base);
+      write_word(j, format(j, "%s.parent = '%s';", item->type, binary_name(j, base)));
+    }
+  }
+  int created = j->libraries->classes || java_program(j, j->original->path) > 1 ||
+                asks(j, "newInstance");
+  if (class->prefix || class->is_interface || class->is_annotation || class->is_local ||
+      (class->home && !own_module(j, class)) || (!created && !class->is_enum)) {
+    return;
+  }
+  const char *value = class->name;
+  if (class->is_enum) {
+    write_word(j, format(j, "%s.constants = () => %s.values();", item->type, value));
+    return;
+  }
+  if (!class->outer && !class->is_record && !class->is_abstract &&
       (!class->constructors || lookup(class->arities, "0"))) {
-    write_word(j, format(j, "%s.create = () => new %s();", item->type, class->name));
+    write_word(j, format(j, "%s.create = () => new %s();", item->type, value));
   }
   const char *fields = "", *elements = "";
   for (Name *owner = class; owner && !owner->prefix;
-       owner = owner->base ? class_of(j, owner->base) : NULL) {
+       owner = owner->base ? class_of(j, seen_kind(j, owner, owner->base)) : NULL) {
     for (Name *m = owner->members; m; m = m->next) {
-      const char *kind =
-          m->is_method || m->is_static ? NULL : reflected_kind(j, m->type);
+      const char *type = m->is_method || m->is_static || !m->type
+                             ? NULL
+                             : seen_kind(j, owner, m->type);
+      const char *kind = reflected_kind(j, type);
       if (!kind) {
         continue;
       }
       const char *stored = m->is_field ? field_storage(j, owner, m) : m->name;
       fields = format(j, "%s'%s': %s, ", fields, stored, kind);
       kind = reflected_kind(
-          j, kind_argument(j, m->type,
+          j, kind_argument(j, type,
                            strstr(kind, "Map'") != NULL && !strstr(kind, "ArrayMap'")));
       if (kind) {
         elements = format(j, "%s'%s': %s, ", elements, stored, kind);
@@ -295,27 +451,70 @@ static void reflect_class(Java *j, Name *item) {
                        fields, item->type, elements));
 }
 
+/* Describe the classes of this file before the imports are written. The class of a
+ * field can add a class whose fields follow. Other files describe their own. */
+static void describe_classes(Java *j) {
+  for (int found = 1; found;) {
+    found = 0;
+    for (Name *item = j->literals; item; item = item->next) {
+      if (item->used) {
+        continue;
+      }
+      item->used = found = 1;
+      Name *class = strchr(item->name, '[') ? NULL : class_of(j, item->name);
+      if (class && class->home && !own_module(j, class) && !class->is_local &&
+          java_program(j, class->container)) {
+        item->is_static = 1;
+        emit_import(j, format(j, "$class$%s as %s", class->name, item->type),
+                    class->container, 1);
+      } else {
+        reflect_class(j, item);
+      }
+    }
+  }
+}
+
+static const char *class_form(Java *j, const char *name) {
+  Name *class = strchr(name, '[') ? NULL : class_of(j, name);
+  return !class                 ? ""
+         : class->is_annotation ? "annotation"
+         : class->is_interface  ? "interface"
+         : class->is_enum       ? "enum"
+         : class->is_record     ? "record"
+                                : "class";
+}
+
 static void emit_class_objects(Java *j) {
   if (!j->literals) {
     return;
   }
-  /* The class of a field can add a class whose fields follow. */
-  for (Name *done = NULL; j->libraries->classes && done != j->literals;) {
-    Name *first = j->literals;
-    for (Name *item = first; item != done; item = item->next) {
-      reflect_class(j, item);
-    }
-    done = first;
+  const char *table = library_path(j, "java/lang/ClassTable");
+  if (!table) {
+    error(j, "the class table of the Java library is missing");
   }
+  write_import(j,
+               "$JavaClass, $class, $namedClass, $findClass, $forName, $javaArray, "
+               "$getClass, "
+               "$checkedStore",
+               table, 1);
+  int modules = asks(j, "getModule");
   for (Name *item = j->literals; item; item = item->next) {
-    visible_annotations(j, item);
+    if (!item->is_static) {
+      visible_annotations(j, item);
+    }
+    if (modules) {
+      write_word(j, format(j, "%s.module = $javaModule;", item->type));
+    }
   }
   /* Class literals are usable from static initializers, before the first
    * statement of main. Set their type metadata at construction time. The last
    * literal comes first. All are inserted at once, as a program's text can be long. */
   const char *all = "";
   for (Name *item = j->literals; item; item = item->next) {
-    const char *name = binary_name(j, item->name);
+    if (item->is_static) {
+      continue;
+    }
+    const char *name = item->binary ? item->binary : binary_name(j, item->name);
     const char *code = primitive_descriptor(item->name);
     const SdkType *sdk = sdk_type_info(j, name);
     if (!sdk) {
@@ -325,21 +524,38 @@ static void emit_class_objects(Java *j) {
       sdk = described_class(j, name);
     }
     const char *test =
-        code ? "false"
+        code              ? "false"
+        : item->container ? item->container
+        : throwable_named(j, item->name)
+            ? format(j, "value instanceof Error && %s",
+                     caught_test(j, "value", throwable_named(j, item->name)))
         : strchr(item->name, '[')
             ? format(j, "value != null && $getClass(value).name === '%s'", name)
             : type_test(j, !strncmp(item->name, "java.lang.", 10) ? item->name + 10
                                                                   : item->name);
-    all = format(j,
-                 "const %s = new $JavaClass('%s',%s,'%s',%d,(value: unknown) => %s); "
-                 "$javaTypes.set('%s',%s); %s",
-                 item->type, name, item->base, code ? code : "",
-                 sdk ? sdk->modifiers : -1, test, name, item->type, all);
+    Name *class = strchr(item->name, '[') ? NULL : class_of(j, item->name);
+    if (class && !class->prefix && !class->is_local &&
+        java_program(j, j->original->path)) {
+      all = format(j, "export const $class$%s = %s; %s", class->name, item->type, all);
+    }
+    all =
+        format(j, "const %s = $class('%s',%s,'%s',%d,(value: unknown) => %s,'%s'); %s",
+               item->type, name, item->base, code ? code : "",
+               sdk ? sdk->modifiers : -1, test, class_form(j, item->name), all);
   }
   wrap(j, 0, all, "");
-  wrap(j, 0, class_registry, "");
-  wrap(j, 0, class_support, "");
-  module_object(j);
+  if (modules) {
+    module_object(j);
+  }
+}
+
+/* The library class whose module holds the code of all class objects. */
+static void class_table(Java *j) {
+  const char *table = library_path(j, "java/lang/ClassTable");
+  if (table && !strcmp(table, j->original->path)) {
+    wrap(j, 0, class_registry, "");
+    wrap(j, 0, class_support, "");
+  }
 }
 
 static int literal_ahead(Java *j) {
@@ -399,8 +615,8 @@ static void inspect_selectors(Java *j) {
   int selector = 0;
   size_t through = 0;
   while (scan.token.kind != TOK_END) {
-    if (selector && (token_is(&scan, "getClass") || token_is(&scan, "forName") ||
-                     token_is(&scan, "class"))) {
+    if (token_is(&scan, "getClass") ||
+        (selector && (token_is(&scan, "forName") || token_is(&scan, "class")))) {
       j->class_objects = 1;
     }
     if (selector && token_is(&scan, "loadClass")) {
@@ -427,4 +643,65 @@ static void inspect_selectors(Java *j) {
     }
     lex_next(&scan);
   }
+}
+
+/* The class of the value written since START. With FIXED its type alone tells it, as
+ * it does for a number. */
+static const char *object_class(Java *j, size_t start, const char *kind, int fixed) {
+  expect(j, "(");
+  expect(j, ")");
+  if (throwable_named(j, kind)) {
+    j->error_text = 1;
+    class_object(j, "String");
+    wrap(j, start, "$namedClass($errorClass(", "))");
+    return "Class";
+  }
+  if (fixed || (unboxed_kind(j, kind) && strcmp(kind, "String"))) {
+    wrap(j, start,
+         "((v: unknown, c: $JavaClass) => { if (v === null) throw new "
+         "Error('NullPointerException'); return c; })(",
+         format(j, ", %s)", class_object(j, kind)));
+    return "Class";
+  }
+  class_object(j, "String");
+  class_object(j, "Boolean");
+  wrap(j, start, "$getClass(", ")");
+  return "Class";
+}
+
+/* The type of a method of java.lang.Class: "=" is the class that it stands for. */
+static const char *class_answer(const char *kind, const char *name) {
+  static const char *const answers[][2] = {
+      {"getName", "String"},          {"getSimpleName", "String"},
+      {"getTypeName", "String"},      {"getPackageName", "String"},
+      {"getCanonicalName", "String"}, {"toString", "String"},
+      {"descriptorString", "String"}, {"isInterface", "boolean"},
+      {"isArray", "boolean"},         {"isPrimitive", "boolean"},
+      {"isEnum", "boolean"},          {"isRecord", "boolean"},
+      {"isInstance", "boolean"},      {"isAssignableFrom", "boolean"},
+      {"getComponentType", "Class"},  {"componentType", "Class"},
+      {"getSuperclass", "Class"},     {"cast", "="},
+      {"newInstance", "="},           {"getEnumConstants", "=[]"}};
+  if (strcmp(kind, "Class") && strncmp(kind, "Class<", 6)) {
+    return NULL;
+  }
+  for (unsigned i = 0; i < sizeof answers / sizeof *answers; i++) {
+    if (!strcmp(name, answers[i][0])) {
+      return answers[i][1];
+    }
+  }
+  return NULL;
+}
+
+static const char *ask_class(Java *j, size_t start, const char *kind, const char *name,
+                             const char *answer) {
+  write_word(j, format(j, ".%s", name));
+  arguments(j);
+  if (*answer != '=') {
+    return answer;
+  }
+  const char *made = kind_argument(j, kind, 0);
+  made = made && *made != '?' ? made : "Object";
+  wrap(j, start, "(", format(j, " as %s%s)", mapped_type(j, made), answer + 1));
+  return format(j, "%s%s", made, answer + 1);
 }

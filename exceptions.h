@@ -23,13 +23,28 @@ static const char error_text_support[] =
     "const n=$errorName(e);if(n==='ArithmeticException')return '/ by zero';"
     "const m=e.message;if(m===undefined||m===null||m===n)return null;"
     "return m.startsWith(n+': ')?m.substring(n.length+2):m;} "
+    "function $errorClass(e:any):string{"
+    "if(typeof e.typeName==='string')return e.typeName;const n=$errorName(e);"
+    "return (n==='GdxRuntimeException'||n==='SerializationException'?"
+    "'com.badlogic.gdx.utils.':n==='IOException'?'java.io.':"
+    "n.includes('Format')&&n!=='NumberFormatException'?'java.util.':'java.lang.')+n;} "
+    "function $errorCause(e:any):any{return typeof "
+    "e.getCause==='function'?e.getCause():"
+    "e.cause===undefined?null:e.cause;} "
     "function $errorText(e:any):string{if(e===null)return 'null';"
     "if(typeof e.typeName==='string')return e.toString();"
-    "const n=$errorName(e),m=$errorMessage(e);"
-    "const full=(n==='GdxRuntimeException'||n==='SerializationException'?"
-    "'com.badlogic.gdx.utils.':n==='IOException'?'java.io.':"
-    "n.includes('Format')&&n!=='NumberFormatException'?'java.util.':'java.lang.')+n;"
+    "const full=$errorClass(e),m=$errorMessage(e);"
     "return m===null?full:full+': '+m;} ";
+
+/* The JDK exception that KIND names, or nothing. */
+static const char *throwable_named(Java *j, const char *kind) {
+  const Name *import = lookup(j->declared_types, kind);
+  const char *full = strchr(kind, '.')        ? kind
+                     : import && import->type ? import->type
+                                              : format(j, "java.lang.%s", kind);
+  const Name *class = class_of(j, kind);
+  return (!class || class == import) && throwable_type(full) ? full : NULL;
+}
 
 /* The simple name of the JDK exception that CLASS extends, directly or not. */
 static const char *throwable_base(Java *j, Name *class, int *direct) {
@@ -81,8 +96,8 @@ static int several_catches(Java *j) {
   int known = (import && import->type) ||
               throwable_type(format(j, "java.lang.%s", name)) ||
               !strcmp(name, "java") || !strcmp(name, "javax");
-  if (!token_is(&look, "{") || class_of(j, name) || !known ||
-      !strcmp(name, "Throwable")) {
+  if (!token_is(&look, "{") || (!throwable_named(j, name) && class_of(j, name)) ||
+      !known || !strcmp(name, "Throwable")) {
     return 1;
   }
   unsigned depth = 0;
@@ -95,7 +110,7 @@ static int several_catches(Java *j) {
 }
 
 static const char *caught_test(Java *j, const char *error, const char *name) {
-  Name *class = class_of(j, name);
+  Name *class = throwable_named(j, name) ? NULL : class_of(j, name);
   if (class && !class->prefix) {
     return format(j, "%s instanceof %s", error, static_name(j, class));
   }
@@ -147,13 +162,16 @@ static const char *caught_member(Java *j, size_t start, const char *name) {
       {"getMessage", "$errorMessage(", "String"},
       {"getLocalizedMessage", "$errorMessage(", "String"},
       {"toString", "$errorText(", "String"},
-      {"printStackTrace", "console.error($errorText(", "void"}};
+      {"getCause", "$errorCause(", "Throwable"},
+      {"printStackTrace", "$print($errorText(", "void"}};
   for (size_t i = 0; i < sizeof methods / sizeof *methods; i++) {
     if (!strcmp(name, methods[i][0]) && token_is(&j->l, "(") && after(j, ")")) {
       next(j);
       next(j);
       j->error_text = 1;
-      wrap(j, start, methods[i][1], i == 3 ? "))" : ")");
+      int trace = !strcmp(name, "printStackTrace");
+      j->console |= trace;
+      wrap(j, start, methods[i][1], trace ? ")+'\\n',1)" : ")");
       return methods[i][2];
     }
   }

@@ -824,12 +824,9 @@ static const char *argument_of(Java *j, const char *formal, const char *actual,
   return found;
 }
 
-static const char *inferred(Java *j, Name *method, const char **kinds, int count,
-                            const char *text) {
-  Name variables = {.parameters = method->parameters};
-  if (!variables.parameters) {
-    return text;
-  }
+/* The type arguments of a call that passes values of these KINDS. */
+static const char *inferred_arguments(Java *j, Name *method, const char **kinds,
+                                      int count) {
   const char *arguments = "";
   for (Name *v = method->parameters; v; v = v->next) {
     const char *actual = NULL;
@@ -843,7 +840,27 @@ static const char *inferred(Java *j, Name *method, const char **kinds, int count
     }
     arguments = format(j, "%s%s%s", actual, *arguments ? "," : "", arguments);
   }
-  return with_arguments(j, &variables, format(j, "<%s>", arguments), text);
+  return format(j, "<%s>", arguments);
+}
+
+static const char *inferred(Java *j, Name *method, const char **kinds, int count,
+                            const char *text) {
+  Name variables = {.parameters = method->parameters};
+  return !variables.parameters
+             ? text
+             : with_arguments(j, &variables,
+                              inferred_arguments(j, method, kinds, count), text);
+}
+
+/* A class object has one type in the generated source, so a method with a parameter
+ * Class<T> needs its type arguments in the call. */
+static int takes_class(Java *j, Name *method, int count) {
+  for (int i = 0; method->parameters && !method->declaring->prefix && i < count; i++) {
+    if (!strncmp(parameter_kind(j, method, i, count), "Class<", 6)) {
+      return 1;
+    }
+  }
+  return 0;
 }
 
 static int reference_kind(const char *kind) {
@@ -986,7 +1003,14 @@ static const char *typed_call(Java *j, const char *receiver, const char *name,
   }
   j->chosen = best ? best->original : NULL;
   if (best && best->spread && !best->declaring->prefix) {
-    wrap(j, last, "...", "");
+    /* A method called NAME$array uses the array that it gets, not its elements. */
+    Name *whole = NULL;
+    collect_members(j, receiver, format(j, "%s$array", name), 1, &whole, 0);
+    if (whole) {
+      best = whole;
+    } else {
+      wrap(j, last, "...", "");
+    }
   }
   for (int i = count; best && i--;) {
     const char *parameter = parameter_kind(j, best, i, count);
@@ -1002,6 +1026,9 @@ static const char *typed_call(Java *j, const char *receiver, const char *name,
     }
   }
   const char *written = called ? called : best ? member_slot(j, best, 1) : name;
+  if (best && takes_class(j, best, count)) {
+    written = typed_arguments(j, written, inferred_arguments(j, best, kinds, count));
+  }
   wrap(j, start, written, ")");
   return best ? inferred(j, best, kinds, count, best->type) : "";
 }
@@ -1186,6 +1213,7 @@ static void scan_class(Java *j, Name *nested) {
   class->is_interface = interface;
   class->is_enum = enumeration;
   class->is_record = record;
+  class->is_abstract = scope.abstract;
   j->members = j->type_parameters = j->locals = NULL;
   parameterized(j, j->owner, 1);
   class->parameters = j->type_parameters;
