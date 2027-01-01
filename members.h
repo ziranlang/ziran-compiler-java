@@ -1143,6 +1143,11 @@ static const char *typed_call(Java *j, const char *receiver, const char *name,
     }
   }
   const char *written = called ? called : best ? member_slot(j, best, 1) : name;
+  if (best && best->declaring->prefix && !strcmp(name, "forName") &&
+      strstr(best->declaring->name, "ClassReflection")) {
+    /* A class object knows the classes of the program. */
+    write_word(j, format(j, ",%s", class_object(j, "String")));
+  }
   if (best && takes_class(j, best, count)) {
     written = typed_arguments(j, written, inferred_arguments(j, best, kinds, count));
   }
@@ -1327,6 +1332,16 @@ static void record_header(Java *j);
 static void enum_constants(Java *j);
 static void enum_methods(Java *j);
 
+/* What the modifiers of a class do not say. */
+static void class_access(Name *class, int is_static) {
+  class->access |= (class->is_interface ? 512 + 1024 : 0) |
+                   (class->is_enum     ? 16 + 16384
+                    : class->is_record ? 16
+                                       : 0) |
+                   (is_static ? 8 : 0) |
+                   (class->lexical && class->lexical->is_interface ? 1 + 8 : 0);
+}
+
 static void scan_class(Java *j, Name *nested) {
   Java scope = *j;
   int interface = take(j, "interface"), record = !interface && take(j, "record");
@@ -1345,6 +1360,8 @@ static void scan_class(Java *j, Name *nested) {
   class->is_enum = enumeration;
   class->is_record = record;
   class->is_abstract = scope.abstract;
+  class->access = scope.access;
+  class_access(class, nested && nested->is_static);
   j->members = j->type_parameters = j->locals = NULL;
   parameterized(j, j->owner, 1);
   class->parameters = j->type_parameters;

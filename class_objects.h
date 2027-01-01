@@ -52,6 +52,12 @@ static const char class_support[] =
     "  initialize: (() => void) | null = null; "
     "  create: (() => any) | null = null; fieldTypes: any = null; "
     "  elementTypes: any = null; constants: (() => any[]) | null = null; "
+    /* MEMBERS lists the members as member_metadata.h of libGDX does, VALUE is the
+     * class itself and BUILD calls the constructor that START names. */
+    "  members: string | null = null; value: (() => any) | null = null; "
+    "  build: ((start: string, a: any[]) => any) | null = null; "
+    "  find(name: string): any { return $javaTypes.get(name) || null; } "
+    "  named(name: string): any { return $knownClass(name); } "
     "  getClassLoader(): any { return this.bootstrap ? null : $applicationLoader; } "
     "  module: any = null; "
     "  getModule() { return this.module; } "
@@ -148,13 +154,28 @@ static const char class_registry[] =
     "  return $class(name, null, '', -1, (value: any) => $getClass(value).name === "
     "name, ''); "
     "} "
+    /* The class of a NAME that a library knows, which may be an array or a number. */
+    "function $knownClass(name: string): $JavaClass { "
+    "  const known = $javaTypes.get(name), codes = 'ZBSCIJFD', words = ['boolean', "
+    "'byte', 'short', 'char', 'int', 'long', 'float', 'double']; "
+    "  if (known) return known; "
+    "  if (name.startsWith('[')) { "
+    "    const at = codes.indexOf(name.charAt(1)), item = at >= 0 ? words[at] : "
+    "name.startsWith('[L') ? name.substring(2, name.length - 1) : name.substring(1); "
+    "    return $class(name, $knownClass(item), '', 1041, (v: unknown) => v != null && "
+    "$getClass(v).name === name, ''); } "
+    "  const at = words.indexOf(name); "
+    "  return at < 0 ? $namedClass(name) : $class(name, null, codes.charAt(at), 1041, "
+    "(v: unknown) => false, ''); "
+    "} "
     "function $markedClass(v: any): $JavaClass { "
     "  if (typeof v.typeName === 'string') return $namedClass(v.typeName); "
     "  let name = ''; const parents: string[] = []; "
     "  for (const key in v) if (key.startsWith('[[java:')) { "
     "    if (name) parents.push(name); name = key.substring(7, key.length - 2); } "
     "  const library = !name; if (library) name = v.__gdxConcreteClass; "
-    "  if (!name && (v instanceof Error || typeof v.message === 'string')) "
+    "  if (!name && (v instanceof Error || typeof v.message === 'string' || "
+    "typeof v.name === 'string')) "
     "return $namedClass($errorClass(v)); "
     "  if (!name) throw new Error('ClassNotFoundException'); "
     "  const mark = '[[java:' + name + ']]'; "
@@ -412,6 +433,117 @@ static const char *parent_names(Java *j, const char *kind, const char *names,
   return names;
 }
 
+/* The name of KIND without type arguments; a type variable is its bound. */
+static const char *erased_name(Java *j, const Name *variables, const Name *more,
+                               const char *kind) {
+  size_t n = strlen(kind);
+  if (n > 2 && kind[n - 1] == ']') {
+    const char *part = piece(j, kind, n - 2);
+    const char *code = primitive_descriptor(part);
+    part = erased_name(j, variables, more, part);
+    return format(j, code ? "[%s" : *part == '[' ? "[%s" : "[L%s;", code ? code : part);
+  }
+  kind = piece(j, kind, strcspn(kind, "<"));
+  const Name *variable = lookup((Name *)more, kind);
+  variable = variable ? variable : lookup((Name *)variables, kind);
+  if (variable) {
+    return variable->type ? erased_name(j, NULL, NULL, variable->type)
+                          : "java.lang.Object";
+  }
+  if (class_of(j, kind) && !lookup(j->literals, kind) && !class_of(j, kind)->prefix) {
+    class_object(j, kind);
+  }
+  return binary_name(j, kind);
+}
+
+static const char *erased_list(Java *j, const Name *class, const Name *method) {
+  const char *out = "";
+  for (Name *p = method->arguments; p; p = p->next) {
+    out = format(j, "%s%s%s", out, *out ? "," : "",
+                 erased_name(j, class->parameters, method->parameters, p->type));
+  }
+  return out;
+}
+
+static const char *retained_names(Java *j, const Name *item) {
+  const char *out = "";
+  for (Name *a = item->annotations; a; a = a->next) {
+    Name *type = lookup(j->declared_types, a->name);
+    if (type && type->retained && !strstr(out, binary_name(j, a->name))) {
+      out = format(j, "%s%s%s", out, *out ? "," : "", binary_name(j, a->name));
+    }
+  }
+  return out;
+}
+
+/* One line for each field, constructor and method that CLASS declares: kind, name,
+ * type, modifiers, argument types, annotations, nothing, and where it is kept. */
+static const char *member_rows(Java *j, Name *class) {
+  const char *interfaces = "", *rows = "",
+             *outer =
+                 class->outer ? erased_name(j, NULL, NULL, class->outer->name) : "";
+  for (Name *i = class->interfaces; i; i = i->next) {
+    interfaces = format(j, "%s%s%s", interfaces, *interfaces ? "," : "",
+                        erased_name(j, NULL, NULL, i->name));
+  }
+  for (Name *m = class->members; m; m = m->next) {
+    const char *row, *type = m->type ? m->type : "void";
+    if (class->is_enum && m->is_method &&
+        (!strcmp(m->name, "ordinal") || !strcmp(m->name, "name") ||
+         !strcmp(m->name, "compareTo"))) {
+      continue; /* Methods of java.lang.Enum. */
+    }
+    if (m->is_method && !strcmp(m->name, "new")) {
+      const char *arguments = erased_list(j, class, m);
+      row = format(j, "C|||%d|%s%s%s|||%s", m->access + 128 * m->variadic, outer,
+                   *outer && *arguments ? "," : "", arguments,
+                   same_arity(class, m) ? format(j, "$new %d", m->steps) : "");
+    } else if (m->is_method) {
+      row = format(j, "M|%s|%s|%d|%s|%s||%s", m->name,
+                   erased_name(j, class->parameters, m->parameters, type),
+                   m->access + 128 * m->variadic, erased_list(j, class, m),
+                   retained_names(j, m), method_slot(j, class, m));
+    } else {
+      const char *elements = "", *part;
+      for (int i = 0; (part = kind_argument(j, type, i)); i++) {
+        elements =
+            format(j, "%s%s%s", elements, *elements ? "," : "",
+                   *part == '?' ? "" : erased_name(j, class->parameters, NULL, part));
+      }
+      row = format(j, "F|%s|%s|%d|%s|%s||%s", m->name,
+                   erased_name(j, class->parameters, NULL, type), m->access, elements,
+                   retained_names(j, m), field_storage(j, class, m));
+    }
+    rows = format(j, "%s\\n%s", row, rows);
+  }
+  if (!class->constructors && !class->is_interface && !class->is_enum &&
+      !class->is_record) {
+    rows = format(j, "C|||%d|%s|||\\n%s", class->access & 7, outer, rows);
+  }
+  return format(j, "T|||%d|%s|%s||\\n%s", class->access, interfaces,
+                retained_names(j, class), rows);
+}
+
+/* What libGDX asks about a class of the program. */
+static void reflect_members(Java *j, Name *item, Name *class) {
+  const char *value = class->name;
+  write_word(j, format(j, "%s.members = '%s'; %s.value = () => %s;", item->type,
+                       member_rows(j, class), item->type,
+                       class->is_interface ? "null" : value));
+  if (!class->is_interface && !class->is_enum && !class->is_abstract) {
+    write_word(
+        j,
+        format(j,
+               class->outer
+                   ? "%s.build = (start: string, a: any[]): any => new (%s as "
+                     "any)((%s as any).$enclosing = a[0], ...(start ? [start] : []), "
+                     "...a.slice(1));"
+                   : "%s.build = (start: string, a: any[]): any => new (%s as "
+                     "any)(...(start ? [start] : []), ...a);",
+               item->type, value, value));
+  }
+}
+
 static int asks(Java *j, const char *name) {
   return strstr(j->original->text, name) != NULL;
 }
@@ -422,7 +554,12 @@ static void reflect_class(Java *j, Name *item) {
   if (!class) {
     return;
   }
-  if (asks(j, "getSuperclass") || asks(j, "isAssignableFrom")) {
+  int members = reflects(j) && !class->prefix && !class->is_local &&
+                !(class->home && !own_module(j, class));
+  if (members) {
+    reflect_members(j, item, class);
+  }
+  if (members || asks(j, "getSuperclass") || asks(j, "isAssignableFrom")) {
     const char *base = class->base ? seen_kind(j, class, class->base) : "Object";
     base = class->is_interface ? NULL : piece(j, base, strcspn(base, "<"));
     write_word(j, format(j, "%s.parents = [%s];", item->type,
@@ -568,7 +705,10 @@ static void emit_class_objects(Java *j) {
     all =
         format(j, "const %s = $class('%s',%s,'%s',%d,(value: unknown) => %s,'%s'); %s",
                item->type, name, item->base, code ? code : "",
-               sdk ? sdk->modifiers : -1, test, class_form(j, item->name), all);
+               sdk                       ? sdk->modifiers
+               : class && !class->prefix ? class->access
+                                         : -1,
+               test, class_form(j, item->name), all);
   }
   wrap(j, 0, all, "");
   if (modules) {

@@ -99,7 +99,11 @@ static void library_result(Java *j, size_t start, const char *kind) {
   const char *stream = stream_type(kind);
   const char *passing = stream ? passing_stream(kind + 8) : NULL;
   const char *array = strchr(kind, '[');
-  if (passing) {
+  Name *class = class_of(j, kind);
+  if (!array && token_is(&j->l, ".") && class && !class->prefix && !class->home) {
+    /* A class of the program comes from a class object, whose type does not tell it. */
+    wrap(j, start, "(", format(j, " as unknown as %s)", storage_type(j, kind)));
+  } else if (passing) {
     int input = !strcmp(stream, "$JavaInput");
     j->inputs = j->redirect = j->stream_entries = 1;
     wrap(j, start, format(j, "$library%s('%s',", input ? "Input" : "Output", passing),

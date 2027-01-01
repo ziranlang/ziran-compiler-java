@@ -81,6 +81,7 @@ typedef struct Name {
   int is_enum, is_abstract, used, variadic, spread;
   struct Name *lexical; /* The class whose body declares this one. */
   int is_local, captures_self, delegates, is_field, is_default, is_private;
+  int access; /* The modifiers as java.lang.reflect.Modifier numbers them. */
   const char *generics, *slot; /* SLOT is the property that holds a method. */
   /* See start_order.h: called names, the calls of the bodies, the initializers. */
   struct Name *startup, *static_names;
@@ -142,7 +143,7 @@ typedef struct Java {
   Reference *references;
   JvmEnum *sdk_enums;
   Name *sdk_objects, *imports, *static_imports, *patterns, *qualified;
-  int abstract, is_final, is_native, is_private, in_switch, in_constructor,
+  int access, abstract, is_final, is_native, is_private, in_switch, in_constructor,
       char_sequences;
   int synchronized, monitors, auto_closeable, threads, worker;
   Name *descriptor, *literals, *annotations;
@@ -477,6 +478,9 @@ static const char *throwable_named(Java *j, const char *kind);
 static const char *caught_test(Java *j, const char *error, const char *name);
 static const char *class_object(Java *j, const char *name);
 static int java_program(Java *j, const char *file);
+static int reflects(Java *j);
+static const char *class_object(Java *j, const char *name);
+static int same_arity(const Name *class, const Name *constructor);
 static int tests_arrays(Java *j);
 static int several_catches(Java *j);
 static void catch_clauses(Java *j);
@@ -2188,7 +2192,13 @@ static void skip_body(Java *j);
 #include "annotations.h"
 
 static int modifiers(Java *j) {
-  j->is_private = 0;
+  static const struct {
+    const char *word;
+    int bit;
+  } plain[] = {{"public", 1},      {"private", 2},  {"protected", 4}, {"volatile", 64},
+               {"transient", 128}, {"strictfp", 0}, {"sealed", 0}};
+
+  j->is_private = j->access = 0;
   j->annotations = NULL;
   Name **tail = &j->annotations;
   j->abstract = j->is_final = j->is_native = j->synchronized = 0;
@@ -2213,11 +2223,18 @@ static int modifiers(Java *j) {
       next(j);
       expect(j, "-");
       expect(j, "sealed");
-    } else if (take(j, "private")) {
-      j->is_private = 1;
-    } else if (!take(j, "public") && !take(j, "protected") && !take(j, "strictfp") &&
-               !take(j, "transient") && !take(j, "volatile") && !take(j, "sealed")) {
-      return is_static;
+    } else {
+      unsigned i = 0;
+      while (i < sizeof plain / sizeof *plain && !take(j, plain[i].word)) {
+        i++;
+      }
+      if (i == sizeof plain / sizeof *plain) {
+        j->is_private = (j->access & 2) != 0;
+        j->access |= 8 * is_static + 16 * j->is_final + 32 * j->synchronized +
+                     256 * j->is_native + 1024 * j->abstract;
+        return is_static;
+      }
+      j->access |= plain[i].bit;
     }
   }
 }
@@ -6116,6 +6133,7 @@ static void field_names(Java *j, Java *scan, const char *kind, const char *name,
     j->members->is_field = 1;
     j->members->arity = -1;
     j->members->is_final = scan->is_final;
+    j->members->access = scan->access | (j->descriptor->is_interface ? 1 + 8 + 16 : 0);
     Lexer value = scan->l;
     skip_initializer(scan);
     (is_static ? static_uses : startup_calls)(j, value, scan->l.token.start);
@@ -6203,6 +6221,7 @@ static void class_names(Java *j) {
       j->members->is_method = 1;
       j->members->arguments = functional_parameters(scan);
       j->members->arity = fixed_arity(scan, NULL);
+      j->members->access = scan.access;
       j->members->variadic = j->members->arity < 0;
       j->members->steps = j->descriptor->constructors - 1;
       Deferred **last = &j->descriptor->starts;
@@ -6225,6 +6244,7 @@ static void class_names(Java *j) {
       Name *method = j->members;
       method->is_method = 1;
       method->is_private = scan.is_private;
+      method->access = scan.access;
       method->arity = fixed_arity(scan, &method->signature);
       method->variadic = method->arity < 0;
       method->arguments = functional_parameters(scan);
@@ -6295,6 +6315,12 @@ static void class_names(Java *j) {
       } else {
         next(&scan);
       }
+    }
+    if (j->descriptor->is_interface && !field) {
+      int hidden = j->members->access & 2;
+      j->members->access |= hidden                                ? 0
+                            : is_static || j->members->is_default ? 1
+                                                                  : 1 + 1024;
     }
     if (j->descriptor->is_interface && (is_static || j->members->is_default)) {
       *tail = source_alloc(j->l.source->arena, sizeof **tail);
@@ -6741,6 +6767,8 @@ static void class_declaration(Java *j, Name *nested, int local, const char *anon
   j->descriptor->is_final = j->is_final || record || enumeration;
   j->descriptor->is_record = record;
   j->descriptor->is_enum = enumeration;
+  j->descriptor->access = scope.access;
+  class_access(j->descriptor, nested && nested->is_static);
   j->members = NULL;
   j->type_parameters = NULL;
   if (!anonymous) {

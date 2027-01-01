@@ -102,6 +102,8 @@ static void enum_constants(Java *j) {
     declare(j, tail, key, j->owner, 1);
     tail = &(*tail)->next;
     declare(j, &j->members, key, j->owner, 1);
+    j->members->is_field = 1;
+    j->members->access = 1 + 8 + 16 + 16384;
     if (!j->normalized) {
       if (token_is(&j->l, "(")) {
         skip_balanced(j, "(", ")");

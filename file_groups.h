@@ -11,6 +11,7 @@ typedef struct JavaFile {
   int stacked, placed;
   int asks_classes, library; /* Class literals or getClass, and bound libraries. */
   int tests_arrays;          /* instanceof with an array type. */
+  int reflects;              /* Uses the reflection of libGDX. */
 } JavaFile;
 
 static JavaFile *known_file(Java *j, const char *file) {
@@ -28,8 +29,7 @@ static void add_file(Java *j, Name **files, const char *file, const char *from) 
 }
 
 /* The other files whose classes a file names. */
-static Name *used_files(Java *j, const char *file, int *asks_classes,
-                        int *tests_arrays) {
+static Name *used_files(Java *j, const char *file, JavaFile *asks) {
   Java *unit = file_header(j, file);
   Name *files = NULL, *seen = NULL;
   for (Name *class = unit->declared_types; class; class = class->next) {
@@ -42,15 +42,16 @@ static Name *used_files(Java *j, const char *file, int *asks_classes,
       declare(j, &seen, name, NULL, 0);
       add_file(j, &files, class_file(unit, name), file);
     }
-    *asks_classes |=
+    asks->asks_classes |=
         token_is(&unit->l, "getClass") ||
         (selector && (token_is(&unit->l, "class") || token_is(&unit->l, "forName")));
+    asks->reflects |= token_is(&unit->l, "ClassReflection");
     if (token_is(&unit->l, "instanceof")) {
       Lexer look = unit->l;
       do {
         lex_next(&look);
       } while (look.token.kind == TOK_NAME || token_is(&look, "."));
-      *tests_arrays |= token_is(&look, "[");
+      asks->tests_arrays |= token_is(&look, "[");
     }
     selector = token_is(&unit->l, ".");
     lex_next(&unit->l);
@@ -133,8 +134,7 @@ static JavaFile *visit_file(Java *j, const char *file, JavaFile **stack,
                      .size = 1,
                      .stacked = 1};
   j->frontend->java_files = *stack = node;
-  for (Name *use = used_files(j, file, &node->asks_classes, &node->tests_arrays); use;
-       use = use->next) {
+  for (Name *use = used_files(j, file, node); use; use = use->next) {
     JavaFile *other = known_file(j, use->name);
     if (!other) {
       other = visit_file(j, use->name, stack, count);
@@ -179,6 +179,16 @@ static int java_program(Java *j, const char *file) {
 static int tests_arrays(Java *j) {
   for (JavaFile *known = j->frontend->java_files; known; known = known->next) {
     if (known->tests_arrays) {
+      return 1;
+    }
+  }
+  return 0;
+}
+
+/* Whether some file of the program asks libGDX about the members of classes. */
+static int reflects(Java *j) {
+  for (JavaFile *known = j->frontend->java_files; known; known = known->next) {
+    if (known->reflects) {
       return 1;
     }
   }
