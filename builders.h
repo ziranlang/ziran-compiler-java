@@ -15,12 +15,7 @@ static const char *builder_method(Java *j, const char *kind, const char *name) {
             !strcmp(name, "println")) &&
            index == 0) ||
           (!strcmp(name, "insert") && index == 1)) {
-        if (!strcmp(arg, "char")) {
-          wrap(j, start, "String.fromCharCode(", ")");
-        }
-        if (!strcmp(arg, "float") || !strcmp(arg, "double")) {
-          wrap(j, start, "$builderDecimal(", ")");
-        }
+        number_text(j, start, arg);
       }
       index++;
     } while (take(j, ","));

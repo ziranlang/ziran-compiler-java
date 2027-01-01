@@ -46,6 +46,8 @@ static const char class_support[] =
     "  } "
     "  bootstrap = false; "
     "  initialize: (() => void) | null = null; "
+    "  create: (() => any) | null = null; fieldTypes: any = null; "
+    "  elementTypes: any = null; "
     "  getClassLoader(): any { return this.bootstrap ? null : $applicationLoader; } "
     "  getModule() { return $javaModule; } "
     "  getModifiers(): number { if(this.modifiers < 0) throw new "
@@ -215,9 +217,79 @@ static void visible_annotations(Java *j, Name *item) {
   }
 }
 
+/* The class of a field as a library reads it: its name, or an object of this unit. */
+static const char *reflected_kind(Java *j, const char *kind) {
+  static const char *const plain[] = {
+      "int",    "long",    "short",   "byte",  "char",   "float", "double", "boolean",
+      "String", "Integer", "Boolean", "Float", "Double", "Long",  "Object", NULL};
+  if (!kind || !*kind) {
+    return NULL;
+  }
+  size_t n = strlen(kind);
+  if (kind[n - 1] == ']') {
+    const char *part = reflected_kind(j, piece(j, kind, n - 2));
+    return !part           ? NULL
+           : *part == '\'' ? format(j, "%.*s[]'", (int)strlen(part) - 1, part)
+                           : class_object(j, kind);
+  }
+  kind = piece(j, kind, strcspn(kind, "<"));
+  for (int i = 0; plain[i]; i++) {
+    if (!strcmp(kind, plain[i])) {
+      return format(j, "'%s'", kind);
+    }
+  }
+  Name *class = class_of(j, kind);
+  if (!class) {
+    return NULL;
+  }
+  return class->prefix ? format(j, "'%s'", class->name) : class_object(j, class->name);
+}
+
+/* What a library needs to create an object of this class and to fill its fields. */
+static void reflect_class(Java *j, Name *item) {
+  Name *class = lookup(j->declared_types, item->name);
+  if (!class || class->library || class->is_interface || class->is_enum ||
+      class->is_local) {
+    return;
+  }
+  Name *unit = lookup(j->units, class->name);
+  if (!class->outer && !class->is_record && !(unit && unit->is_abstract) &&
+      (!class->constructors || lookup(class->arities, "0"))) {
+    write_word(j, format(j, "%s.create = () => new %s();", item->type, class->name));
+  }
+  const char *fields = "", *elements = "";
+  for (Name *owner = class; owner && !owner->prefix;
+       owner = owner->base ? class_of(j, owner->base) : NULL) {
+    for (Name *m = owner->members; m; m = m->next) {
+      const char *kind =
+          m->is_method || m->is_static ? NULL : reflected_kind(j, m->type);
+      if (!kind) {
+        continue;
+      }
+      fields = format(j, "%s'%s': %s, ", fields, m->name, kind);
+      kind = reflected_kind(
+          j, kind_argument(j, m->type,
+                           strstr(kind, "Map'") != NULL && !strstr(kind, "ArrayMap'")));
+      if (kind) {
+        elements = format(j, "%s'%s': %s, ", elements, m->name, kind);
+      }
+    }
+  }
+  write_word(j, format(j, "%s.fieldTypes = {%s}; %s.elementTypes = {%s};", item->type,
+                       fields, item->type, elements));
+}
+
 static void emit_class_objects(Java *j) {
   if (!j->literals) {
     return;
+  }
+  /* The class of a field can add a class whose fields follow. */
+  for (Name *done = NULL; j->libraries && done != j->literals;) {
+    Name *first = j->literals;
+    for (Name *item = first; item != done; item = item->next) {
+      reflect_class(j, item);
+    }
+    done = first;
   }
   for (Name *item = j->literals; item; item = item->next) {
     visible_annotations(j, item);

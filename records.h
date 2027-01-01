@@ -60,18 +60,82 @@ static void record_members(Java *j) {
   }
 }
 
+/* Methods that every enumeration has, for the kinds of their results. */
+static void enum_methods(Java *j) {
+  const struct {
+    const char *name, *kind;
+    int is_static;
+  } methods[] = {{"values", format(j, "%s[]", j->owner), 1},
+                 {"valueOf", j->owner, 1},
+                 {"ordinal", "int", 0},
+                 {"name", "String", 0},
+                 {"compareTo", "int", 0}};
+
+  for (size_t i = 0; i < sizeof methods / sizeof *methods; i++) {
+    declare(j, &j->members, methods[i].name, methods[i].kind, methods[i].is_static);
+    j->members->is_method = 1;
+    if (i == 1 || i == 4) {
+      j->members->arity = 1;
+      declare(j, &j->members->arguments, "value", i == 1 ? "String" : j->owner, 0);
+    }
+  }
+}
+
+static void skip_balanced(Java *j, const char *open, const char *close) {
+  int depth = 0;
+  do {
+    depth += token_is(&j->l, open);
+    depth -= token_is(&j->l, close);
+    next(j);
+  } while (depth && j->l.token.kind != TOK_END);
+}
+
 /* Each enum constant is a distinct instance, allocated once. A fresh array
  * from values() protects declaration order from writes by callers. */
 static void enum_constants(Java *j) {
   unsigned ordinal = 0;
   Name *constants = NULL, **tail = &constants;
+  const Name *unit = lookup(j->units, j->owner);
+  int constructed = unit && unit->constructors;
   while (j->l.token.kind == TOK_NAME) {
     const char *key = identifier(j);
     declare(j, tail, key, j->owner, 1);
     tail = &(*tail)->next;
     declare(j, &j->members, key, j->owner, 1);
-    write_word(
-        j, format(j, "static %s = new %s(%u, '%s');", key, j->owner, ordinal++, key));
+    if (!j->normalized) {
+      if (token_is(&j->l, "(")) {
+        skip_balanced(j, "(", ")");
+      }
+      if (token_is(&j->l, "{")) {
+        skip_body(j);
+      }
+    } else {
+      write_word(j, format(j, "static %s =", key));
+      write_word(j, format(j,
+                           "((e: any, i: number, n: string): %s => { e.$ordinal = i; "
+                           "e.$name = n; return e; })(",
+                           j->owner));
+      size_t at = j->length;
+      int lambda = 0, arity = 0;
+      if (token_is(&j->l, "(")) {
+        arity = count_arguments(j, &lambda);
+        typed_call(j, j->owner, "new", "");
+      } else {
+        write_word(j, "()");
+      }
+      if (take(j, "{")) {
+        const char *values = piece(j, j->buffer + at, j->length - at);
+        j->length = at;
+        write_word(j, "new (");
+        class_declaration(j, NULL, 1, j->owner, arity);
+        write_word(j, ")");
+        write_word(j, values);
+      } else {
+        wrap(j, at, format(j, "new %s", j->owner), "");
+      }
+      write_word(j, format(j, ", %u, '%s');", ordinal, key));
+    }
+    ordinal++;
     if (!take(j, ",")) {
       break;
     }
@@ -79,9 +143,22 @@ static void enum_constants(Java *j) {
   if (!token_is(&j->l, "}")) {
     expect(j, ";");
   }
-  write_word(j, "$ordinal: number; $name: string; constructor(i: number, n: string) { "
-                "this.$ordinal = i; this.$name = n; } ordinal(): number { return "
-                "this.$ordinal; } name(): string { return this.$name; }");
+  write_word(j, "$ordinal: number = 0; $name: string = ''; ordinal(): number { return "
+                "this.$ordinal; } name(): string { return this.$name; } equals(other: "
+                "unknown): boolean { return this === other; }");
+  if (!constructed) {
+    write_word(j, "constructor() {}");
+  }
+  if (!unit || !lookup(unit->members, "toString")) {
+    write_word(j, "toString(): string { return this.$name; }");
+  }
+  write_word(j,
+             format(j,
+                    "compareTo(other: %s): number { return this.$ordinal - "
+                    "other.$ordinal; } static valueOf(name: string): %s { for (const "
+                    "value of %s.values()) if (value.$name === name) return value; "
+                    "throw new Error('IllegalArgumentException'); }",
+                    j->owner, j->owner, j->owner));
   write_word(j, format(j, "static values(): %s[] { return $javaArray(%s, [", j->owner,
                        class_object(j, format(j, "%s[]", j->owner))));
   for (Name *n = constants; n; n = n->next) {
