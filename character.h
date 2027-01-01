@@ -1,4 +1,5 @@
 #include "../../shared/jvm/character_data.h"
+
 static const char *character_call(Java *j, const char *op, Lexer look) {
   static const char *const names[] = {"isAlphabetic",
                                       "isDefined",
@@ -29,21 +30,30 @@ static const char *character_call(Java *j, const char *op, Lexer look) {
                                       "toUpperCase",
                                       "toTitleCase",
                                       NULL};
-  if (!strcmp(op, "isJavaLetter"))
+  if (!strcmp(op, "isJavaLetter")) {
     op = "isJavaIdentifierStart";
-  if (!strcmp(op, "isJavaLetterOrDigit"))
+  }
+  if (!strcmp(op, "isJavaLetterOrDigit")) {
     op = "isJavaIdentifierPart";
+  }
   int code = 0;
-  while (names[code] && strcmp(names[code], op))
+  while (names[code] && strcmp(names[code], op)) {
     code++;
-  if (!names[code])
+  }
+  if (!names[code]) {
     return NULL;
-  while (j->l.token.start < look.token.start)
+  }
+  while (j->l.token.start < look.token.start) {
     next(j);
+  }
   j->character_data = 1;
   expect(j, "(");
   write_word(j, format(j, "$javaCharacter(%d,", code));
+  size_t at = j->length;
   const char *type = operation(j, 2);
+  if (holds_box(j, type)) {
+    type = unbox(j, at, type);
+  }
   if (!strcmp(op, "digit")) {
     expect(j, ",");
     write_word(j, ",");
@@ -51,12 +61,15 @@ static const char *character_call(Java *j, const char *op, Lexer look) {
   }
   expect(j, ")");
   write_word(j, ")");
-  if (!strncmp(op, "is", 2))
+  if (!strncmp(op, "is", 2)) {
     return "boolean";
-  if (!strncmp(op, "to", 2) && !strcmp(type, "char"))
+  }
+  if (!strncmp(op, "to", 2) && !strcmp(type, "char")) {
     return "char";
+  }
   return !strcmp(op, "getDirectionality") ? "byte" : "int";
 }
+
 static const char character_support[] =
     "function $charField(pos:number,n:number):number{let v=0;for(let "
     "i=0;i<n;i++){const "

@@ -159,6 +159,9 @@ static const char *java_math_call(Java *j) {
     }
     size_t argument = j->length;
     const char *type = operation(j, 2);
+    if (holds_box(j, type)) {
+      type = unbox(j, argument, type);
+    }
     if (!strcmp(type, "long")) {
       longs |= 1 << k;
     }

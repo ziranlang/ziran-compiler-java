@@ -130,13 +130,13 @@ typedef struct Java {
   Spellings *spelled;
   int float_text, grids, boxes, longs, system, error_text, error_members, own_errors,
       prints;
-  int comparisons, formats, console;
+  int comparisons, comparators, formats, console;
   size_t helpers;             /* The length of the text put before the program. */
   int library_sources;        /* 1: java.util comes from library/, 2: it does not. */
   const char *library_folder; /* Where the Java source of java.util is. */
   int loops;                  /* Uses $each() or $eachRemaining(). */
   struct JavaFile *group;     /* The files that this module joins, see file_groups.h. */
-  Name *group_imports;
+  Name *group_imports, *bound_imports;
   Name *own_names; /* The simple names of the classes of this source. */
   Name *last_class, *chosen;
   Reference *references;
@@ -201,6 +201,7 @@ typedef struct Java {
       throwables, typed_catches, services, finalization, in_main, weak_refs;
   JavaModule *module, *modules;
   const char *lambda_throws, *expected;
+  const char *written, *returned; /* The kinds of the last value and of a lambda. */
   Source *original;
   UnicodeEscape *escapes;
   size_t escape_count;
@@ -648,6 +649,22 @@ static void qualify(Java *j) {
   if (qualified_callback(j)) {
     return;
   }
+  /* The classes of java.lang are imported everywhere. */
+  if (token_is(&j->l, "java") && after(j, ".") && !lookup(j->locals, "java")) {
+    Lexer look = j->l;
+    lex_next(&look);
+    lex_next(&look);
+    if (token_is(&look, "lang")) {
+      lex_next(&look);
+      lex_next(&look);
+      if (look.token.kind == TOK_NAME && *look.token.text >= 'A' &&
+          *look.token.text <= 'Z' && !lookup(j->declared_types, look.token.text)) {
+        while (j->l.token.start < look.token.start) {
+          next(j);
+        }
+      }
+    }
+  }
   if (j->l.token.kind == TOK_NAME) {
     Name *owner = lookup(j->declared_types, j->l.token.text);
     /* Resolve every declared level, e.g. ExerciseRoute.Location.Builder,
@@ -1045,7 +1062,12 @@ static void binding(Java *j, const char *name, const char *simple, size_t at,
     declare(j, &j->import_aliases, simple, alias, 0);
     simple = format(j, "%s as %s", simple, alias);
   }
-  emit_import(j, simple, target, 1);
+  /* A class can also be the source of static imports. */
+  Name *written = lookup(j->bound_imports, simple);
+  if (!written || strcmp(written->type, target)) {
+    declare(j, &j->bound_imports, simple, target, 0);
+    emit_import(j, simple, target, 1);
+  }
 }
 
 /* Bind SDK contracts before the declaration scan and the body pass. Do not
@@ -2097,12 +2119,12 @@ static const char *parameterized(Java *j, const char *name, int declaration) {
         }
         arg = parameterized(j, arg, 0);
       }
-      while (library && take(j, "[")) {
-        expect(j, "]");
-        arg = format(j, "%s[]", arg);
-      }
       if (!library) {
         arg = mapped_type(j, arg);
+      }
+      while (take(j, "[")) {
+        expect(j, "]");
+        arg = format(j, "%s[]", arg);
       }
     }
     prefix = format(j, "%s%c%s", prefix, prefix == name ? '<' : ',', arg);
@@ -2138,7 +2160,10 @@ static const char *type(Java *j) {
 
 static void annotation(Java *j, const char *name) {
   write_word(j, ":");
-  size_t n = strcspn(name, "[");
+  size_t n = strlen(name);
+  while (n > 2 && name[n - 1] == ']') {
+    n -= 2;
+  }
   const char *base = source_text(j->l.source->arena, name, n);
   Name *element = name[n] ? lookup(j->android_listeners, base) : NULL;
   write_word(j, element ? format(j, "(%s|null)", element->type) : mapped_type(j, base));
@@ -2687,6 +2712,7 @@ static void library_argument(Java *j, Name *method, const char *parameter, size_
                              size_t end, const char *kind);
 
 #include "members.h"
+#include "method_references.h"
 #include "library_results.h"
 #include "storage_names.h"
 #include "objects_members.h"
@@ -2909,6 +2935,7 @@ static const char *fn_static(Java *j) {
 #include "console.h"
 #include "java_text.h"
 #include "objects.h"
+#include "comparators.h"
 #include "network_values.h"
 #include "charsets.h"
 #include "management.h"
@@ -3598,6 +3625,9 @@ static const char *operand(Java *j, int *bounded) {
   }
   if (!sdk_type) {
     sdk_type = fn_static(j);
+  }
+  if (!sdk_type) {
+    sdk_type = comparator_call(j);
   }
   if (!sdk_type) {
     sdk_type = archive_static(j);
@@ -4401,6 +4431,13 @@ static const char *operand(Java *j, int *bounded) {
       }
       if (instance && j->functions && function_type(kind) && token_is(&j->l, "(")) {
         const JavaFn *fn = function_type(kind);
+        const char *order = comparator_kind(kind)
+                                ? comparator_method(j, primary_start, kind, name)
+                                : NULL;
+        if (order) {
+          kind = order;
+          continue;
+        }
         if (!strcmp(name, "andThen") && !strcmp(fn->method, "accept")) {
           name = "chainConsumer";
         }
@@ -4874,6 +4911,7 @@ static const char *record_pattern(Java *j, const char *left, const char *tested,
 static int typed_null(Java *j, const char *kind) {
   size_t length = strlen(kind);
   return class_of(j, kind) || unboxed_kind(j, kind) || !strcmp(kind, "String") ||
+         lookup(j->type_parameters, kind) ||
          (length > 2 && !strcmp(kind + length - 2, "[]")) ||
          !strcmp(kind, "StringBuilder");
 }
@@ -5160,48 +5198,7 @@ static void expression(Java *j, const char *target) {
     }
     parenthesized = !depth && token_is(&look, "->");
   }
-  if (target && j->l.token.kind == TOK_NAME && after(j, ":")) {
-    Name *method = functional_method(j, target);
-    if (!method) {
-      error(j, "method reference requires a functional interface");
-    }
-    if (!lookup(j->locals, j->l.token.text)) {
-      reference(j, 1);
-    }
-    const char *receiver = identifier(j);
-    expect(j, ":");
-    expect(j, ":");
-    const char *member = identifier(j);
-    Name *bound = lookup(j->locals, receiver);
-    if (bound) {
-      write_word(j, "(($receiver");
-      annotation(j, bound->type);
-      write_word(j, ") => { if ($receiver == null) throw new "
-                    "Error('NullPointerException'); return");
-    }
-    write_word(j, "({");
-    lambda_defaults(j, target);
-    write_word(j, method->name);
-    write_word(j, ": (");
-    if (method->parameter) {
-      write_word(j, "$argument");
-      functional_annotation(j, method->parameter);
-    }
-    write_word(j, ") =>");
-    if (!strcmp(member, "new")) {
-      write_word(j, "new");
-      write_word(j, receiver);
-    } else {
-      write_word(j, bound ? "$receiver" : receiver);
-      write_word(j, ".");
-      write_word(j, member);
-    }
-    write_word(j, method->parameter ? "($argument) })" : "() })");
-    if (bound) {
-      write_word(j, "; })(");
-      write_word(j, bound->base ? bound->base : receiver);
-      write_word(j, ")");
-    }
+  if (target && type_reference(j, target)) {
     return;
   }
   if (target && (parenthesized || (j->l.token.kind == TOK_NAME && after(j, "->")))) {
@@ -5277,11 +5274,15 @@ static void expression(Java *j, const char *target) {
     write_word(j, "=>");
     if (token_is(&j->l, "{")) {
       const char *result = j->result, *thrown = j->lambda_throws;
+      const char *returned = j->returned;
+      j->returned = NULL;
       j->result = method->type;
       j->lambda_throws = method->thrown ? method->thrown : "";
       block(j);
       j->lambda_throws = thrown;
       j->result = result;
+      j->written = j->returned;
+      j->returned = returned;
     } else {
       expression(j, method->type);
     }
@@ -5298,6 +5299,10 @@ static void expression(Java *j, const char *target) {
   j->expected = target;
   const char *from = operation(j, 2);
   j->expected = expected;
+  if (target && token_is(&j->l, ":") && after(j, ":")) {
+    value_reference(j, target, from, start);
+    return;
+  }
   if (target && !strcmp(target, "var") &&
       (!strcmp(from, "Object") || bound_type(j, from) || class_of(j, from) ||
        integral(from) || !strcmp(from, "boolean") || from[strcspn(from, "[")] ||
@@ -5315,6 +5320,7 @@ static void expression(Java *j, const char *target) {
       j->locals) {
     j->locals->type = from;
   }
+  j->written = from;
   convert(j, start, target, from);
 }
 
@@ -5564,6 +5570,7 @@ static void statement_body(Java *j) {
     }
     if (!token_is(&j->l, ";") && !null_branch(j)) {
       expression(j, j->result);
+      j->returned = j->written;
     }
   } else if (take(j, "throw")) {
     if (j->lambda_throws && token_is(&j->l, "new") && after(j, "Exception") &&
@@ -7551,6 +7558,9 @@ static Node *java_parse(Frontend *frontend, Source *source, const char **files,
   }
   if (j.services) {
     wrap(&j, 0, service_support, "");
+  }
+  if (j.comparators) {
+    wrap(&j, 0, comparator_support, "");
   }
   if (j.functions) {
     wrap(&j, 0, function_support, "");

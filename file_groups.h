@@ -235,6 +235,7 @@ static void start_file(Java *j, Source *original) {
   j->local_names = j->bound_types = j->units = j->own_names = j->last_class =
       j->chosen = NULL;
   j->imports = j->static_imports = j->patterns = j->qualified = NULL;
+  j->bound_imports = NULL;
   j->descriptor = j->annotations = j->import_aliases = NULL;
   j->references = NULL;
   j->module = j->modules = NULL;

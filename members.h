@@ -548,6 +548,16 @@ static int same_parameters(Name *a, Name *b) {
   return !a && !b;
 }
 
+/* A type that MEMBER of CLASS names, as seen through KIND. */
+static const char *viewed_kind(Java *j, Name *class, const char *kind,
+                               const Name *member, const char *type) {
+  /* A static method can only name type variables of its own. */
+  type = seen_kind(j, class, type);
+  return member->is_static && strcmp(member->name, "new")
+             ? type
+             : with_arguments(j, class, kind, type);
+}
+
 /* A member as seen through KIND, with the type arguments in place. */
 static Name *member_view(Java *j, Name *class, const char *kind, Name *member) {
   Name *view = source_alloc(j->l.source->arena, sizeof *view);
@@ -558,11 +568,10 @@ static Name *member_view(Java *j, Name *class, const char *kind, Name *member) {
   view->original = member;
   view->arguments = NULL;
   const char *type = member->type ? member->type : "void";
-  view->type = with_arguments(j, class, kind, seen_kind(j, class, type));
+  view->type = viewed_kind(j, class, kind, member, type);
   Name **tail = &view->arguments;
   for (Name *p = member->arguments; p; p = p->next) {
-    declare(j, tail, p->name,
-            with_arguments(j, class, kind, seen_kind(j, class, p->type)), 0);
+    declare(j, tail, p->name, viewed_kind(j, class, kind, member, p->type), 0);
     tail = &(*tail)->next;
   }
   return view;
@@ -802,22 +811,46 @@ static int next_arguments(Java *j, int *lambda) {
   return count_arguments(&call, lambda);
 }
 
+static int reference_path(Java *j, Lexer *end);
+
+/* Whether the argument that starts here ends in ::name. */
+static int value_reference_ahead(Java *j) {
+  int depth = 0;
+  for (Lexer look = j->l; look.token.kind != TOK_END; lex_next(&look)) {
+    if (token_is(&look, "(") || token_is(&look, "[") || token_is(&look, "{")) {
+      depth++;
+    } else if (token_is(&look, ")") || token_is(&look, "]") || token_is(&look, "}")) {
+      if (!depth--) {
+        return 0;
+      }
+    } else if (!depth && (token_is(&look, ",") || token_is(&look, ";"))) {
+      return 0;
+    } else if (!depth && token_is(&look, ":")) {
+      lex_next(&look);
+      return token_is(&look, ":");
+    }
+  }
+  return 0;
+}
+
 /* The parameters of a lambda that starts here. */
 static int lambda_parameters(Java *j) {
   Lexer look = j->l;
+  if (reference_path(j, &look)) {
+    return LAMBDA_REFERENCE;
+  }
+  look = j->l;
   if (look.token.kind == TOK_NAME) {
     lex_next(&look);
-    while (token_take(&look, ".") && look.token.kind == TOK_NAME) {
-      lex_next(&look);
-    }
     if (token_is(&look, "->")) {
       return 1;
     }
-    return token_take(&look, ":") && token_is(&look, ":") ? LAMBDA_REFERENCE
-                                                          : LAMBDA_NONE;
+    return token_is(&j->l, "new") && value_reference_ahead(j) ? LAMBDA_REFERENCE
+                                                              : LAMBDA_NONE;
   }
   if (!token_is(&look, "(")) {
-    return LAMBDA_NONE;
+    return look.token.kind == TOK_STRING && value_reference_ahead(j) ? LAMBDA_REFERENCE
+                                                                     : LAMBDA_NONE;
   }
   int ignored, count = count_arguments(j, &ignored), depth = 0;
   do {
@@ -825,7 +858,9 @@ static int lambda_parameters(Java *j) {
     depth -= token_is(&look, ")");
     lex_next(&look);
   } while (depth && look.token.kind != TOK_END);
-  return token_is(&look, "->") ? count : LAMBDA_NONE;
+  return token_is(&look, "->")      ? count
+         : value_reference_ahead(j) ? LAMBDA_REFERENCE
+                                    : LAMBDA_NONE;
 }
 
 /* Replace the type variables of a generic method by what its arguments show. */
@@ -857,9 +892,26 @@ static const char *argument_of(Java *j, const char *formal, const char *actual,
   return found;
 }
 
-/* The type arguments of a call that passes values of these KINDS. */
-static const char *inferred_arguments(Java *j, Name *method, const char **kinds,
-                                      int count) {
+/* What the lambda for FORMAL shows about VARIABLE: GIVEN are the types of its
+ * parameters as far as they are written, and j->written is the kind of its value. */
+static const char *lambda_argument(Java *j, const char *formal, const char **given,
+                                   const char *variable) {
+  Name *method = functional_method(j, formal);
+  const char *found = NULL;
+  int i = 0;
+  for (Name *p = method ? method->arguments : NULL; p && i < 2 && !found; p = p->next) {
+    const char *kind = given[i++];
+    found = kind && p->type ? argument_of(j, p->type, kind, variable) : NULL;
+  }
+  return found || !method || !j->written || !*j->written || !method->type
+             ? found
+             : argument_of(j, method->type, j->written, variable);
+}
+
+/* The type arguments of a call that passes values of these KINDS. With GIVEN a lambda
+ * comes after them, and the call is where a value of j->expected belongs. */
+static const char *lambda_arguments(Java *j, Name *method, const char **kinds,
+                                    int count, const char *formal, const char **given) {
   const char *arguments = "";
   for (Name *v = method->parameters; v; v = v->next) {
     const char *actual = NULL;
@@ -868,12 +920,34 @@ static const char *inferred_arguments(Java *j, Name *method, const char **kinds,
       const char *given = *formal ? argument_of(j, formal, kinds[i], v->name) : NULL;
       actual = given ? given : actual;
     }
+    if (given && !actual) {
+      actual = lambda_argument(j, formal, given, v->name);
+    }
+    if (given && !actual && j->expected && method->type) {
+      actual = argument_of(j, method->type, j->expected, v->name);
+    }
     if (!actual) {
       actual = v->type ? seen_kind(j, method->declaring, v->type) : "Object";
     }
     arguments = format(j, "%s%s%s", actual, *arguments ? "," : "", arguments);
   }
   return format(j, "<%s>", arguments);
+}
+
+static const char *inferred_arguments(Java *j, Name *method, const char **kinds,
+                                      int count) {
+  return lambda_arguments(j, method, kinds, count, NULL, NULL);
+}
+
+/* The type FORMAL of a lambda after the values of these KINDS. */
+static const char *lambda_kind(Java *j, Name *method, const char **kinds, int count,
+                               const char *formal, const char **given) {
+  Name variables = {.parameters = method->parameters};
+  return !variables.parameters
+             ? formal
+             : with_arguments(j, &variables,
+                              lambda_arguments(j, method, kinds, count, formal, given),
+                              formal);
 }
 
 static const char *inferred(Java *j, Name *method, const char **kinds, int count,
@@ -952,6 +1026,8 @@ static const char *member_slot(Java *j, Name *member, int call) {
                             : member->name;
 }
 
+static const char *lambda_parameter_kind(Java *j, int index);
+
 /* Write the arguments of a call, and the selected name before them. CALLED
  * replaces that name. Returns the kind of the result. */
 static const char *typed_call(Java *j, const char *receiver, const char *name,
@@ -974,11 +1050,14 @@ static const char *typed_call(Java *j, const char *receiver, const char *name,
     }
     int parameters = lambda_parameters(j);
     if (parameters != LAMBDA_NONE) {
-      const char *target = NULL;
+      const char *target = NULL, *formal = "";
+      const char *given[] = {lambda_parameter_kind(j, 0), lambda_parameter_kind(j, 1)};
+      Name *chosen = NULL;
+      j->written = NULL;
       for (Name *m = methods; m && !target; m = m->next) {
-        const char *kind =
-            fits(m, count) ? inferred(j, m, kinds, i, parameter_kind(j, m, i, count))
-                           : "";
+        chosen = m;
+        formal = fits(m, count) ? parameter_kind(j, m, i, count) : "";
+        const char *kind = *formal ? lambda_kind(j, m, kinds, i, formal, given) : "";
         Name *method = *kind ? functional_method(j, kind) : NULL;
         if (method && (parameters == LAMBDA_REFERENCE ||
                        names_count(method->arguments) == parameters)) {
@@ -988,15 +1067,16 @@ static const char *typed_call(Java *j, const char *receiver, const char *name,
       if (!target) {
         error(j, format(j, "%s takes no such lambda", name));
       }
+      j->written = NULL;
       expression(j, target);
-      kinds[i] = target;
+      kinds[i] = lambda_kind(j, chosen, kinds, i, formal, given);
       starts[i] = ends[i] = j->length;
       continue;
     }
     size_t value = last = j->length;
     int null = token_is(&j->l, "null") && (after(j, ",") || after(j, ")"));
     const char *expected = j->expected, *wanted = NULL;
-    for (Name *m = methods; token_is(&j->l, "new") && m && !wanted; m = m->next) {
+    for (Name *m = methods; j->l.token.kind == TOK_NAME && m && !wanted; m = m->next) {
       if (fits(m, count)) {
         wanted = inferred(j, m, kinds, i, parameter_kind(j, m, i, count));
       }
