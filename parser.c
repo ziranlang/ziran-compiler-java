@@ -550,6 +550,7 @@ static void library_imports(Java *j);
 static int nested_source(Java *j);
 static int construct(Java *j, const char *kind, const char *instance);
 static const char *enclosing_argument(Java *j, Name *class, const char *instance);
+static const char *object_class(Java *, size_t, const char *, int);
 static void unicode_input(Java *j);
 static void explicit_types(Java *j);
 static void inner_annotations(Java *j);
@@ -4222,6 +4223,9 @@ static const char *operand(Java *j, int *bounded) {
   }
   if (!sdk_type) {
     sdk_type = sdk_expression(j);
+  }
+  if (!sdk_type) {
+    sdk_type = super_object_call(j, primary_start);
   }
   if (sdk_type) {
     kind = sdk_type;

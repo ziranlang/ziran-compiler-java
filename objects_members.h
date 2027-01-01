@@ -96,6 +96,56 @@ static int own_object_call(Java *j) {
          !find_member(j, own_kind(j, class), j->l.token.text, 1);
 }
 
+/* super.toString(), super.hashCode() or super.equals(x) where no base class has such a
+ * method of its own: what java.lang.Object does. Returns the kind of the result. */
+static const char *super_object_call(Java *j, size_t start) {
+  Name *class = j->descriptor, *base = NULL;
+  Lexer look = j->l;
+  if (!class || class->is_interface || !token_take(&look, "super") ||
+      !token_take(&look, ".")) {
+    return NULL;
+  }
+  const char *name = look.token.text;
+  int text = token_is(&look, "toString"), hash = token_is(&look, "hashCode"), direct;
+  if (!text && !hash && !token_is(&look, "equals")) {
+    return NULL;
+  }
+  lex_next(&look);
+  if (!token_is(&look, "(")) {
+    return NULL;
+  }
+  if (class->base && strcmp(class->base, "Object")) {
+    base = class_of(j, class->base);
+    if (!base || base->prefix || throwable_base(j, class, &direct) ||
+        find_member(j, class->base, name, 1)) {
+      return NULL;
+    }
+  }
+  if (text && (class->is_enum || (base && base->is_enum))) {
+    return NULL;
+  }
+  next(j);
+  next(j);
+  next(j);
+  j->plain_texts = 1;
+  if (text) {
+    write_word(j, "this");
+    object_class(j, start, j->owner, 0);
+    wrap(j, start, "$plainText(this,", ".getName())");
+    return "String";
+  }
+  expect(j, "(");
+  if (hash) {
+    write_word(j, "$identity(this)");
+  } else {
+    write_word(j, "((this as any) === (");
+    expression(j, "Object");
+    write_word(j, "))");
+  }
+  expect(j, ")");
+  return hash ? "int" : "boolean";
+}
+
 /* The text of an object whose class has no toString: its class and its hash code. */
 static void plain_text(Java *j) {
   Name *class = j->descriptor;
