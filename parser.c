@@ -151,7 +151,8 @@ typedef struct Java {
   Name *sdk_objects, *imports, *static_imports, *patterns, *qualified;
   int access, abstract, is_final, is_native, is_private, in_switch, in_constructor,
       char_sequences;
-  int synchronized, monitors, auto_closeable, threads, worker;
+  int synchronized, monitors, auto_closeable, threads;
+  Name *natives; /* Native methods of library/, which host.c has. */
   Name *descriptor, *literals, *annotations;
   int in_instance;         /* Inside a method or constructor with an instance. */
   int declares_annotation; /* The modifiers ended with the sign of @interface. */
@@ -533,6 +534,10 @@ static Name *class_of(Java *j, const char *kind);
 #include "../../shared/jvm/source_import.h"
 
 static int program_binds(Java *j);
+static const char *monitor_call(Java *j, const char *name);
+static const char *native_body(Java *j, const char *name);
+static const char *native_call(Java *j, const char *name);
+static const char *run_main(Java *j, const char *owner);
 
 #include "library_sources.h"
 
@@ -1969,10 +1974,6 @@ static const char *mapped_type(Java *j, const char *base) {
     /* The two classes share storage, but generic throws clauses must still
      * distinguish checked exceptions when substituting a lambda target. */
     return !strcmp(base, "Exception") ? "$JavaException" : "$JavaRuntimeException";
-  }
-  if (!strcmp(base, "Thread") && !lookup(j->declared_types, base)) {
-    j->threads = 1;
-    return "$JavaThread";
   }
   if (!strcmp(base, "double") || !strcmp(base, "float") || !strcmp(base, "long") ||
       integral(base)) {
@@ -4175,10 +4176,6 @@ static const char *operand(Java *j, int *bounded) {
       write_word(j, "new $JavaOutput");
       argument_list(j, format(j, "'%s'", name));
       kind = format(j, "java.io.%s", name);
-    } else if (!strcmp(name, "Thread") && !lookup(j->declared_types, name) &&
-               take(j, "(")) {
-      new_thread(j);
-      kind = "Thread";
     } else if (take(j, "[")) {
       kind = format(j, "%s[]", name);
       if (take(j, "]")) {
@@ -4274,39 +4271,6 @@ static const char *operand(Java *j, int *bounded) {
       }
       kind = name;
     }
-  } else if (token_is(&j->l, "Thread") && !lookup(j->declared_types, "Thread") &&
-             !lookup(j->locals, "Thread")) {
-    next(j);
-    expect(j, ".");
-    if (take(j, "holdsLock")) {
-      j->monitors = 1;
-      write_word(j, "$holdsLock");
-      arguments(j);
-      kind = "boolean";
-    } else {
-      j->threads = 1;
-      if (take(j, "currentThread")) {
-        expect(j, "(");
-        expect(j, ")");
-        write_word(j, "$current");
-        kind = "Thread";
-      } else if (take(j, "interrupted")) {
-        write_word(j, "$interrupted");
-        arguments(j);
-        kind = "boolean";
-      } else if (take(j, "yield")) {
-        expect(j, "(");
-        expect(j, ")");
-        write_word(j, j->worker ? "yield" : "$schedule(false)");
-        kind = "void";
-      } else if (take(j, "sleep")) {
-        write_word(j, j->worker ? "yield* $sleeping" : "$sleep");
-        arguments(j);
-        kind = "void";
-      } else {
-        error(j, "unsupported Thread method");
-      }
-    }
   } else if (take(j, "System")) {
     expect(j, ".");
     if (take(j, "gc")) {
@@ -4318,8 +4282,13 @@ static const char *operand(Java *j, int *bounded) {
       j->redirect = 1;
       write_word(j, "$setOut");
       arguments(j);
-    } else if (take(j, "err")) {
+    } else if (token_is(&j->l, "err") && after(j, ".")) {
+      next(j);
       print_call(j, 1);
+    } else if (take(j, "err")) {
+      j->redirect = 1;
+      write_word(j, "$err");
+      kind = "PrintStream";
     } else {
       expect(j, "out");
       if (!j->redirect && token_is(&j->l, ".")) {
@@ -4733,19 +4702,27 @@ static const char *operand(Java *j, int *bounded) {
         write_word(j, ")");
         continue;
       }
+      if (instance && stream_print(j, kind, name)) {
+        kind = "void";
+        continue;
+      }
       if (instance && !strcmp(name, "wait") && take(j, "(")) {
-        expect(j, ")");
         j->threads = 1;
-        wrap(j, primary_start, "{ $suspend(",
-             j->worker ? "); yield; $resume(); }" : "); $resume(); }");
+        wrap(j, primary_start, "$Turn.rest(", ",");
+        if (token_is(&j->l, ")")) {
+          write_word(j, "0");
+        } else {
+          expression(j, "long");
+        }
+        expect(j, ")");
+        write_word(j, ")");
         kind = "void";
         continue;
       }
       if (instance && (!strcmp(name, "notify") || !strcmp(name, "notifyAll")) &&
           after(j, ")") && take(j, "(")) {
         expect(j, ")");
-        j->monitors = 1;
-        wrap(j, primary_start, "$notify(",
+        wrap(j, primary_start, monitor_call(j, "wake"),
              !strcmp(name, "notifyAll") ? ",true)" : ",false)");
         kind = "void";
         continue;
@@ -5568,7 +5545,6 @@ static int enhanced_for(Java *j) {
 }
 
 static void block_with_parameters(Java *j, Name *parameters);
-#include "threads.h"
 #include "statements.h"
 
 static void switch_body(Java *j, int as_expression) {
@@ -6811,7 +6787,7 @@ static void member(Java *j, int interface) {
   }
   if (native) {
     expect(j, ";");
-    write_word(j, "{ throw new Error('UnsatisfiedLinkError'); }");
+    write_word(j, native_body(j, name));
   } else if (synchronized) {
     synchronized_body(j, is_static ? j->owner : "this");
   } else if (deferred) {
@@ -7272,8 +7248,12 @@ static void class_declaration(Java *j, Name *nested, int local, const char *anon
   if (!anonymous && !j->descriptor->constructors && starts_late(j, j->descriptor)) {
     late_constructor(j);
   }
+  Name *plain = interface || j->descriptor->lazy ? NULL : write_plain_statics(j);
   Deferred *part = j->descriptor->deferred;
   while (!take(j, "}")) {
+    if (skip_plain_static(j, plain)) {
+      continue;
+    }
     if (part && part->start.token.start == j->l.token.start) {
       if (part->is_default) {
         member(j, interface);
@@ -7413,6 +7393,8 @@ static Node *print_entry(Java *j, Lexer tokens) {
 }
 
 #include "file_groups.h"
+#include "host.h"
+#include "threads.h"
 
 /* Write the classes of one file. */
 #include "global_names.h"
@@ -7501,9 +7483,7 @@ static Node *java_parse(Frontend *frontend, Source *source, const char **files,
     }
   }
   if (j.entry) {
-    write_word(&j, "export function main() {");
-    write_word(&j, j.entry);
-    write_word(&j, j.threads ? ".main([]); $finishThreads(); }" : ".main([]); }");
+    write_word(&j, format(&j, "export function main() { %s }", run_main(&j, j.entry)));
   }
   if (j.view) {
     /* A static zx_view() makes the program a window, as in C. */
@@ -7588,6 +7568,7 @@ static Node *java_parse(Frontend *frontend, Source *source, const char **files,
     wrap(&j, 0, input_support, "");
   }
   if (j.redirect || j.logging) {
+    j.console = 1;
     wrap(&j, 0, output_support, "");
   }
   if (j.printing) {
@@ -7907,7 +7888,7 @@ static Node *java_parse(Frontend *frontend, Source *source, const char **files,
   if (j.throwables) {
     wrap(&j, 0, throwable_support, "");
   }
-  if (j.system) {
+  if (j.system & 1) {
     wrap(&j, 0, system_support, "");
   }
   if (j.typed_catches) {
@@ -7952,17 +7933,9 @@ static Node *java_parse(Frontend *frontend, Source *source, const char **files,
   if (j.synchronizers) {
     wrap(&j, 0, synchronizer_support, "");
   }
-  if (j.threads) {
-    write_thread_support(&j);
-    wrap(&j, 0,
-         !frontend->compiler_root
-             ? "function $pause(ms: number): void {} "
-             : format(&j,
-                      "import { java_pause as $pause } from "
-                      "\"%s/src/compiler/frontends/java/pause.c\"; ",
-                      frontend->compiler_root),
-         "");
-  } else if (j.monitors) {
+  emit_threads(&j);
+  emit_host(&j);
+  if (j.monitors) {
     wrap(&j, 0, jvm_monitors, "");
   }
   if (j.char_sequences) {

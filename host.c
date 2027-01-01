@@ -1,0 +1,92 @@
+#define _POSIX_C_SOURCE 200809L
+#include <stdlib.h>
+#include <string.h>
+#include <sys/utsname.h>
+#include <time.h>
+#include <ziran_value.h>
+
+/* The native methods of library/java/lang: rests, stacks that go on later, the
+ * environment, the local time and the end of the program. */
+
+/* Rests the program for MILLISECONDS. */
+void java_pause(double milliseconds) {
+  if (milliseconds > 0) {
+    double seconds = milliseconds / 1000, whole = (double)(time_t)seconds;
+    struct timespec pause = {(time_t)whole, (long)((seconds - whole) * 1e9)};
+    nanosleep(&pause, NULL);
+  }
+}
+
+static zx_value java_work(zx_value work, zx_value arguments) {
+  (void)arguments;
+  return zxv_method0(work, "go");
+}
+
+zx_value java_stack(zx_value work) {
+  return zxv_fiber_new(zxv_bind(java_work, work));
+}
+
+void java_resume(zx_value stack) {
+  zx_value answer = zxv_fiber_resume(stack, zxv_undefined());
+  if ((int)zxv_as_number(zxv_get(answer, zxv_number(0))) == 2) {
+    zxv_throw(zxv_get(answer, zxv_number(1)));
+  }
+}
+
+void java_leave(void) {
+  zxv_fiber_yield(zxv_undefined());
+}
+
+void java_exit(int status) {
+  exit(status);
+}
+
+static zx_value java_text(const char *text) {
+  return text ? zxv_string(text) : zxv_null();
+}
+
+zx_value java_variable(zx_value key) {
+  char *name = zxv_utf8(key);
+  zx_value text = java_text(getenv(name));
+  free(name);
+  return text;
+}
+
+/* A property that depends on the system. */
+zx_value java_property(zx_value key) {
+  struct utsname system;
+  if (uname(&system) < 0) {
+    return zxv_null();
+  }
+  int mac = !strcmp(system.sysname, "Darwin");
+  if (zxv_equal(key, zxv_string("java.io.tmpdir"))) {
+    const char *own = mac ? getenv("TMPDIR") : NULL;
+    return java_text(own ? own : "/tmp");
+  }
+  if (zxv_equal(key, zxv_string("os.name"))) {
+    return java_text(mac ? "Mac OS X" : system.sysname);
+  }
+  if (zxv_equal(key, zxv_string("os.version"))) {
+    return java_text(system.release);
+  }
+  return java_text(!mac && !strcmp(system.machine, "x86_64") ? "amd64"
+                                                             : system.machine);
+}
+
+static const struct tm *java_local(double milliseconds) {
+  time_t seconds = (time_t)(milliseconds >= 0 ? milliseconds / 1000
+                                              : -((999 - milliseconds) / 1000));
+  return localtime(&seconds);
+}
+
+/* The seconds that the local time is ahead of UTC at a time. */
+double java_offset(double milliseconds) {
+  const struct tm *local = java_local(milliseconds);
+  return local ? (double)local->tm_gmtoff : 0;
+}
+
+/* The short name of the local time zone at a time. */
+zx_value java_zone(double milliseconds) {
+  const struct tm *local = java_local(milliseconds);
+  return java_text(local ? local->tm_zone : "UTC");
+}

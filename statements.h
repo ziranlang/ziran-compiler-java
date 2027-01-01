@@ -1,6 +1,5 @@
 static void synchronized_body(Java *j, const char *receiver) {
-  j->monitors = 1;
-  write_word(j, "{ $enter(");
+  write_word(j, format(j, "{ %s", monitor_call(j, "enter")));
   if (receiver) {
     write_word(j, receiver);
   } else {
@@ -10,7 +9,7 @@ static void synchronized_body(Java *j, const char *receiver) {
   }
   write_word(j, "); try");
   block_with_parameters(j, receiver ? j->locals : NULL);
-  write_word(j, "finally { $exit(); } }");
+  write_word(j, format(j, "finally { %s); } }", monitor_call(j, "exit")));
 }
 
 /* Each resource gets its own try, so a failure during construction still

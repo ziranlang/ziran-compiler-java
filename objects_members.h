@@ -91,10 +91,38 @@ static const char *system_call(Java *j) {
     while (!token_is(&j->l, "(")) {
       next(j);
     }
-    j->system = 1;
+    j->system |= 1;
     write_word(j, "$arrayCopy");
     arguments(j);
     return "void";
+  }
+  static const char *const values[][4] = {
+      {"getProperty", "$System.get", ",null as any", "String"},
+      {"setProperty", "$System.set", "", "String"},
+      {"clearProperty", "$System.set", ",null as any", "String"},
+      {"getenv", "$System.environment", "", "String"},
+      {"exit", NULL, "", "void"}};
+  for (size_t i = 0; i < sizeof values / sizeof *values; i++) {
+    if (token_is(&look, values[i][0])) {
+      while (!token_is(&j->l, "(")) {
+        next(j);
+      }
+      next(j);
+      if (values[i][1]) {
+        j->system |= 2;
+      }
+      write_word(j, values[i][1] ? values[i][1] : native_call(j, "exit"));
+      write_word(j, "(");
+      int given = 1;
+      expression(j, values[i][1] ? "String" : "int");
+      for (; take(j, ","); given++) {
+        write_word(j, ",");
+        expression(j, "String");
+      }
+      expect(j, ")");
+      write_word(j, given > 1 ? ")" : format(j, "%s)", values[i][2]));
+      return values[i][3];
+    }
   }
   for (size_t i = 0; i < sizeof calls / sizeof *calls; i++) {
     if (token_is(&look, calls[i][0])) {
@@ -102,7 +130,8 @@ static const char *system_call(Java *j) {
         next(j);
       }
       next(j);
-      write_word(j, calls[i][1]);
+      int taken = lookup(j->units, "Date") || lookup(j->declared_types, "Date");
+      write_word(j, !i && taken ? "globalThis.Date.now()" : calls[i][1]);
       return calls[i][2];
     }
   }

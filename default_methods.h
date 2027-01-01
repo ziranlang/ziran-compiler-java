@@ -11,8 +11,17 @@ static const char *both_generics(Java *j, const char *first, const char *second)
 }
 
 static const char *default_body(Java *j, Name *method) {
-  return format(j, "%s.$default$%s", static_name(j, method->declaring),
-                member_slot(j, method, 1));
+  Name *class = method->declaring;
+  return class->prefix ? format(j, "(%s as any).$default$%s", library_value(j, class),
+                                method->name)
+                       : format(j, "%s.$default$%s", static_name(j, class),
+                                member_slot(j, method, 1));
+}
+
+/* A bound library has the body beside its interface too, one for a name. */
+static int has_library_body(const Name *method) {
+  return method->declaring->prefix && method->declaring->is_interface &&
+         !method->is_abstract && !method->is_static;
 }
 
 /* What KIND has in place of METHOD: its own, an inherited, or a closer default. */
@@ -87,12 +96,33 @@ static void open_methods(Java *j) {
   }
 }
 
+/* Whether the class has a method of this name itself or from a base class. */
+static int instead_by_class(Java *j, Name *class, Name *method) {
+  Name *found = NULL;
+  collect_members(j, own_kind(j, class), method->name, 1, &found, 0);
+  while (found && found->declaring->is_interface) {
+    found = found->next;
+  }
+  return found != NULL;
+}
+
+static int library_default(Java *j, Name *method) {
+  return has_library_body(method) && !instead_by_class(j, j->descriptor, method);
+}
+
 static void inherit_defaults(Java *j) {
   Name *done = NULL;
   for (Name *i = j->descriptor->interfaces; i; i = i->next) {
     Name *methods = NULL;
     collect_members(j, i->name, NULL, 1, &methods, 0);
     for (Name *m = methods; m; m = m->next) {
+      if (!lookup(done, m->name) && library_default(j, m)) {
+        declare(j, &done, m->name, NULL, 0);
+        write_word(
+            j, format(j, "%s(...given: any[]): any { return %s.apply(this, given); }",
+                      m->name, default_body(j, m)));
+        continue;
+      }
       const char *slot = m->is_default ? member_slot(j, m, 1) : NULL;
       if (!slot || lookup(done, slot) || !uses_default(j, j->descriptor, m)) {
         continue;
@@ -136,7 +166,8 @@ static const char *interface_call(Java *j) {
     int lambda, count = count_arguments(j, &lambda);
     Name *methods = NULL;
     collect_members(j, i->name, name, 1, &methods, 0);
-    while (methods && !(methods->is_default && fits(methods, count))) {
+    while (methods && !((methods->is_default || has_library_body(methods)) &&
+                        fits(methods, count))) {
       methods = methods->next;
     }
     if (!methods) {

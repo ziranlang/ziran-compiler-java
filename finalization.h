@@ -33,7 +33,7 @@ static const char finalization_support[] =
 static void collect_garbage(Java *j) {
   expect(j, "(");
   expect(j, ")");
-  if (!j->in_main || j->worker) {
+  if (!j->in_main) {
     error(j, "explicit collection requires a main-method safe point");
   }
   write_word(j, "$collect([$staticRoots(),");
@@ -53,7 +53,7 @@ static void finalization_roots(Java *j) {
   // Respect those roots by postponing the collection while a worker is live.
   write_word(j, "function $canCollect(): boolean {");
   if (j->threads) {
-    write_word(j, "for (const t of $threads) if (t.alive) return false;");
+    write_word(j, "if ($Turn.working()) return false;");
   }
   write_word(j, "return true; } function $staticRoots(): any[] { return [");
   for (Name *d = j->declared_types; d; d = d->next) {

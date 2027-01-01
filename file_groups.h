@@ -338,10 +338,10 @@ static void compile_group(Java *j, Arena *parent) {
   }
   for (; entries; entries = entries->next) {
     int starts = !strcmp(entries->type, "main");
-    write_word(j, format(j, "export function $%s$%s() { return %s.%s(%s); %s }",
-                         entries->type, entries->name, entries->name, entries->type,
-                         starts ? "[]" : "",
-                         starts && j->threads ? "$finishThreads();" : ""));
+    write_word(j, format(j, "export function $%s$%s() { %s }", entries->type,
+                         entries->name,
+                         starts ? run_main(j, entries->name)
+                                : format(j, "return %s.zx_view();", entries->name)));
   }
   j->units = units;
   j->declared_types = types;

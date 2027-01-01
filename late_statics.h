@@ -373,6 +373,68 @@ static int constants_start_late(Java *j) {
           follow(j, &walk, class, part.start, part.end));
 }
 
+/* Whether the value of the static field PART runs code: 0 for a plain value, and -1
+ * for a field without a value. */
+static int runs_code(const ClassPart *part) {
+  Lexer look = part->start;
+  int result = -1;
+  while (look.token.kind != TOK_END && look.token.start < part->end) {
+    if (token_take(&look, "=")) {
+      token_take(&look, "-");
+      int plain = look.token.kind == TOK_NUMBER || look.token.kind == TOK_STRING ||
+                  token_is(&look, "null") || token_is(&look, "true") ||
+                  token_is(&look, "false");
+      lex_next(&look);
+      result = result > 0 || !plain || !(token_is(&look, ";") || token_is(&look, ","));
+    } else {
+      lex_next(&look);
+    }
+  }
+  return result;
+}
+
+static void member(Java *j, int interface);
+
+static const char *source_place(Java *j, Lexer look) {
+  return format(j, "%zu", look.token.start);
+}
+
+/* A constructor can use static fields of its class before the class has started, as in
+ *   static Item first = new Item(); static int count;
+ * So fields without a value come before all code. Returns their places in the source.
+ */
+static Name *write_plain_statics(Java *j) {
+  Name class = *j->descriptor, *written = NULL;
+  class.is_enum = 0;
+  Lexer start = j->l, look = start;
+  int code = 0;
+  for (ClassPart part; class_part(&class, &look, &part);) {
+    if (!part.is_static || part.is_method || part.is_class || !part.name) {
+      continue;
+    }
+    int runs = runs_code(&part);
+    if (runs < 0 && code) {
+      j->l = part.start;
+      member(j, 0);
+      declare(j, &written, source_place(j, part.start), NULL, 0);
+    }
+    code |= runs > 0;
+  }
+  j->l = start;
+  return written;
+}
+
+static int skip_plain_static(Java *j, Name *written) {
+  if (!written || !lookup(written, source_place(j, j->l))) {
+    return 0;
+  }
+  while (!token_take(&j->l, ";")) {
+    lex_next(&j->l);
+  }
+  j->consumed = j->l.token.start;
+  return 1;
+}
+
 /* The end of the value of a field. */
 static size_t value_end(Java *j) {
   Lexer look = j->l;

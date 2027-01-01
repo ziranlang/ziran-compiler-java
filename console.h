@@ -53,3 +53,27 @@ static void print_call(Java *j, int to_error) {
   }
   write_word(j, to_error ? ",1)" : line ? ")" : ",0)");
 }
+
+/* A print method of a stream that the program has as a value. */
+static int stream_print(Java *j, const char *kind, const char *name) {
+  const char *simple = strncmp(kind, "java.io.", 8) ? kind : kind + 8;
+  int pattern = !strcmp(name, "printf") || !strcmp(name, "format");
+  if ((strcmp(simple, "PrintStream") && strcmp(simple, "PrintWriter")) ||
+      lookup(j->declared_types, simple) || !token_is(&j->l, "(") ||
+      (!pattern && strcmp(name, "print") && strcmp(name, "println"))) {
+    return 0;
+  }
+  write_word(j, format(j, ".%s(", pattern ? "print" : name));
+  if (pattern) {
+    format_call(j);
+  } else {
+    expect(j, "(");
+    if (!token_is(&j->l, ")")) {
+      size_t start = j->length;
+      number_text(j, start, operation(j, 2));
+    }
+    expect(j, ")");
+  }
+  write_word(j, ")");
+  return 1;
+}

@@ -38,7 +38,8 @@ static int inner_package(const char *name) {
 }
 
 static int newer_class(Java *j, const char *name) {
-  static const char *const names[] = {"Optional",
+  static const char *const names[] = {"Date",
+                                      "Optional",
                                       "OptionalInt",
                                       "OptionalLong",
                                       "OptionalDouble",
@@ -169,7 +170,7 @@ static const char *shipped_class(Java *j, const char *name) {
 
 /* The source of a class of java.lang, which no import names. */
 static const char *language_class(Java *j, const char *simple) {
-  int shipped =
-      !strcmp(simple, "Enum") || (!strcmp(simple, "Iterable") && uses_library(j));
+  int shipped = !strcmp(simple, "Enum") || !strcmp(simple, "Thread") ||
+                (!strcmp(simple, "Iterable") && uses_library(j));
   return shipped ? library_path(j, format(j, "java/lang/%s", simple)) : NULL;
 }

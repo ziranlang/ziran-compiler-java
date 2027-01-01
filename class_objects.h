@@ -738,6 +738,9 @@ static void reflect_class(Java *j, Name *item) {
     return;
   }
   const char *value = class->name;
+  if (!class->home && !lookup(j->units, value)) {
+    return; /* A class of the JDK that the frontend describes itself. */
+  }
   if (class->is_enum) {
     write_word(j, format(j, "%s.constants = () => %s.values();", item->type, value));
     return;
