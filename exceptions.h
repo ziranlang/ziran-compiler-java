@@ -148,7 +148,7 @@ static void catch_clauses(Java *j) {
     write_word(j, format(j, "if (%s) {", test));
     Name *scope = j->locals;
     const char *key = declare_local(j, identifier(j), kind);
-    write_word(j, format(j, "const %s: %s = %s;", key,
+    write_word(j, format(j, "let %s: %s = %s;", key,
                          *kind == '$' ? "any" : mapped_type(j, kind), error));
     expect(j, ")");
     block(j);

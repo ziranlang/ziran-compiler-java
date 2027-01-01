@@ -69,6 +69,22 @@ static int calls_overridable(Java *j, Name *class) {
   return 0;
 }
 
+/* The bound base of CLASS, if its constructor calls methods of the new object. It
+ * then also waits: $later of the base comes before super and $begin of the object is
+ * the start of the base. */
+static Name *bound_start(Java *j, Name *class) {
+  Name *base =
+      class->base ? class_of(class->home ? class->home : j, class->base) : NULL;
+  return base && base->calls_replaceable ? base : NULL;
+}
+
+static void bound_later(Java *j) {
+  Name *base = bound_start(j, j->descriptor);
+  if (base) {
+    write_word(j, format(j, "(%s as any).$later?.();", library_value(j, base)));
+  }
+}
+
 static int starts_late(Java *j, Name *class) {
   if (!class->start_order) {
     Name *unit = lookup(j->units, class->name);
@@ -78,7 +94,7 @@ static int starts_late(Java *j, Name *class) {
     class->start_order = 1;
     if (!unit->prefix && !unit->is_enum && !unit->is_record && !unit->is_interface &&
         !throwable_base(j, unit, &direct) &&
-        ((base && starts_late(j, base)) ||
+        ((base && starts_late(j, base)) || bound_start(j, unit) ||
          (!unit->is_final && calls_overridable(j, unit)))) {
       class->start_order = 2;
     }
@@ -127,6 +143,8 @@ static void start_method(Java *j) {
   write_word(j, format(j, "$start$%s(): void {", class->name));
   if (late_base(j)) {
     write_word(j, format(j, "this.$start$%s();", source_base_class(j, class)->name));
+  } else if (bound_start(j, class)) {
+    write_word(j, "(this as any).$begin?.();");
   }
   for (int i = 0; i < class->stages; i++) {
     write_word(j, format(j, "this.$stage$%s$%d();", class->name, i));

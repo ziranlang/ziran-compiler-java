@@ -65,7 +65,19 @@ static void library_rows(Java *j, const char *text, const char *directory) {
     class->prefix = own ? prefix : piece(j, full, strrchr(full, '.') + 1 - full);
     class->is_interface = *row == 'i';
     class->is_enum = *row == 'e';
+    class->calls_replaceable = memchr(row, 'l', flags) != NULL;
     class->container = directory;
+    const char *nested = strrchr(full, '.');
+    if (own && nested && *row == 'c' && !memchr(row, 's', flags)) {
+      const char *around = nested;
+      while (around > full && around[-1] != '.') {
+        around--;
+      }
+      if (*around >= 'A' && *around <= 'Z') {
+        class->encloser =
+            format(j, "%s%s", prefix, piece(j, full, (size_t)(nested - full)));
+      }
+    }
     const char *part = name + length;
     if (*part == '<') {
       part = type_variables(j, part + 1, &class->parameters);
@@ -1864,6 +1876,12 @@ static const char *outer_instance(Java *j, const Name *outer) {
     }
   }
   return "this";
+}
+
+/* What the constructor of a bound inner class gets before its own arguments. */
+static const char *bound_instance(Java *j, const Name *class) {
+  Name *outer = class->encloser ? lookup(j->libraries->classes, class->encloser) : NULL;
+  return outer ? outer_instance(j, outer) : NULL;
 }
 
 /* A class inside a method keeps the instance around it if its body uses it. */

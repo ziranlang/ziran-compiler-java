@@ -64,6 +64,8 @@ typedef struct Name {
   struct Name *functional, *members, *parameters, *arguments;
   const char *base;
   int constructors, is_interface, is_final, is_record, is_method;
+  int calls_replaceable; /* A bound class whose constructor calls its own methods. */
+  const char *encloser; /* The bound class whose instance a bound inner class has. */
   int arity, by_arity, nullable_array, synth_painter;
   struct Name *arities;
   int lazy, steps;
@@ -4233,7 +4235,9 @@ static const char *operand(Java *j, int *bounded) {
       int raw = class && !library && !strchr(name, '<') && strcmp(j->last.text, ">");
       arity += construct(
           j, name,
-          class && class->outer && !library ? outer_instance(j, class->outer) : NULL);
+          library                 ? bound_instance(j, class)
+          : class && class->outer ? outer_instance(j, class->outer)
+                                  : NULL);
       if (take(j, "{")) {
         // An anonymous constructor forwards the evaluated argument list to
         // the superclass. Its lexical environment captures surrounding locals.
@@ -7148,10 +7152,12 @@ static void class_declaration(Java *j, Name *nested, int local, const char *anon
     for (int i = 0; i < arity; i++) {
       write_word(j, format(j, "%s$a%d: any", i ? "," : "", i));
     }
-    int late = starts_late(j, j->descriptor);
-    write_word(j, late ? ") { super('$later'" : ") { super(");
+    int late = starts_late(j, j->descriptor), passed = late && late_base(j);
+    write_word(j, ") {");
+    bound_later(j);
+    write_word(j, passed ? "super('$later'" : "super(");
     for (int i = 0; i < arity; i++) {
-      write_word(j, format(j, "%s$a%d", i || late ? "," : "", i));
+      write_word(j, format(j, "%s$a%d", i || passed ? "," : "", i));
     }
     write_word(j, ");");
     write_word(j, late ? format(j, "this.$start$%s(); }", j->owner) : "}");

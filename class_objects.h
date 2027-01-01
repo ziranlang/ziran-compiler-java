@@ -716,7 +716,8 @@ static void reflect_class(Java *j, Name *item) {
   if (members) {
     reflect_members(j, item, class);
   }
-  if (members || asks(j, "getSuperclass") || asks(j, "isAssignableFrom")) {
+  int extends = !class->prefix && class->base && j->libraries->classes;
+  if (members || extends || asks(j, "getSuperclass") || asks(j, "isAssignableFrom")) {
     const char *base = class->base ? seen_kind(j, class, class->base) : "Object";
     base = class->is_interface ? NULL : piece(j, base, strcspn(base, "<"));
     write_word(j, format(j, "%s.parents = [%s];", item->type,

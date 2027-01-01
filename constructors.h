@@ -6,6 +6,9 @@
 /* What a call passes for the instance around an inner class. Its field is the first
  * to be set, as the other fields may read it. */
 static const char *enclosing_argument(Java *j, Name *class, const char *instance) {
+  if (class->prefix) {
+    return instance;
+  }
   const char *name = class->home ? library_value(j, class) : class->name;
   return format(j, "(%s.$enclosing = %s)", name, instance);
 }
@@ -75,10 +78,10 @@ static int construct(Java *j, const char *kind, const char *instance) {
  * Returns their number. */
 static int base_arguments(Java *j) {
   Name *base = class_of(j, j->descriptor->base);
-  const char *instance =
-      base && base->outer
-          ? j->descriptor->outer ? "$enclosing" : outer_instance(j, base->outer)
-          : NULL;
+  const char *instance = !base || !(base->outer || base->encloser) ? NULL
+                         : j->descriptor->outer                    ? "$enclosing"
+                         : base->outer ? outer_instance(j, base->outer)
+                                       : bound_instance(j, base);
   if (token_is(&j->l, "super") && after(j, "(")) {
     next(j);
     int lambda, count = count_arguments(j, &lambda);
@@ -200,6 +203,7 @@ static void find_constructor(Java *j) {
       tuple = format(j, "%s%sany", tuple, i ? ", " : "");
     }
     const char *later = late_base(j) ? "'$later', " : "";
+    bound_later(j);
     write_word(j, width ? format(j, "super(%s...($super as [%s]));", later, tuple)
                         : format(j, "super(%.*s);", *later ? 8 : 0, later));
   }
@@ -223,6 +227,9 @@ static void find_constructor(Java *j) {
 }
 
 static void base_constructor(Java *j) {
+  if (starts_late(j, j->descriptor)) {
+    bound_later(j);
+  }
   size_t at = j->length;
   write_word(j, "super");
   int count = base_arguments(j);
@@ -243,6 +250,8 @@ static void constructor_prologue(Java *j) {
     }
   } else if (base && !base->prefix && !token_is(&j->l, "this") &&
              (base->outer || (shared_arity(base) && token_is(&j->l, "super")))) {
+    base_constructor(j);
+  } else if (base && base->encloser) {
     base_constructor(j);
 
   } else if (!class->base && token_is(&j->l, "super") && after(j, "(")) {
