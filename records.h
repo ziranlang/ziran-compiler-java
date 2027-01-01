@@ -119,7 +119,7 @@ static void enum_constants(Java *j) {
       int lambda = 0, arity = 0;
       if (token_is(&j->l, "(")) {
         arity = count_arguments(j, &lambda);
-        typed_call(j, j->owner, "new", "");
+        arity += construct(j, j->owner, NULL);
       } else {
         write_word(j, "()");
       }

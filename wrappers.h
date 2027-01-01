@@ -100,7 +100,7 @@ static const char *wrapper_call(Java *j) {
   write_word(j, "$wrapper");
   argument_list(j, format(j, "'%s','%s'", name, op));
   if (make || !strcmp(op, "valueOf") || !strcmp(op, "decode")) {
-    return "$PrimitiveBox";
+    return format(j, "$PrimitiveBox<%s>", name);
   }
   if (strstr(op, "String")) {
     return "String";

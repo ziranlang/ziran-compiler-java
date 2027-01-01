@@ -49,6 +49,8 @@ static const char objects_support[] =
     "a==='boolean')return a?1231:1237;if(typeof a==='number')return a|0;if(typeof "
     "a==='string'){let h=0;for(let "
     "i=0;i<a.length;i++)h=(31*h+a.charCodeAt(i))|0;return h;}return a.hashCode();} "
+    "function $objectText(a:any):string{"
+    "if(a===null)throw new Error('NullPointerException');return String(a);} "
     "function $objectStatic(op:string,...args:any[]):any{const x=args[0];const "
     "y=args[1];const z=args[2];if(op==='isNull')return "
     "x===null;if(op==='nonNull')return x!==null; "

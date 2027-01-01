@@ -174,7 +174,8 @@ static void visible_annotations(Java *j, Name *item) {
   }
   if (d && !d->is_record) {
     for (Name *m = d->members; m; m = m->next) {
-      if (!m->is_method && !m->is_static && !strcmp(m->type, "int")) {
+      if (!m->is_method && !m->is_static && !strcmp(m->type, "int") &&
+          !strcmp(field_storage(j, d, m), m->name)) {
         write_word(j, format(j, "%s.intFields.set('%s',%s);", item->type, m->name,
                              m->is_final ? "true" : "false"));
       }
@@ -266,12 +267,13 @@ static void reflect_class(Java *j, Name *item) {
       if (!kind) {
         continue;
       }
-      fields = format(j, "%s'%s': %s, ", fields, m->name, kind);
+      const char *stored = m->is_field ? field_storage(j, owner, m) : m->name;
+      fields = format(j, "%s'%s': %s, ", fields, stored, kind);
       kind = reflected_kind(
           j, kind_argument(j, m->type,
                            strstr(kind, "Map'") != NULL && !strstr(kind, "ArrayMap'")));
       if (kind) {
-        elements = format(j, "%s'%s': %s, ", elements, m->name, kind);
+        elements = format(j, "%s'%s': %s, ", elements, stored, kind);
       }
     }
   }
@@ -284,7 +286,7 @@ static void emit_class_objects(Java *j) {
     return;
   }
   /* The class of a field can add a class whose fields follow. */
-  for (Name *done = NULL; j->libraries && done != j->literals;) {
+  for (Name *done = NULL; j->libraries->classes && done != j->literals;) {
     Name *first = j->literals;
     for (Name *item = first; item != done; item = item->next) {
       reflect_class(j, item);

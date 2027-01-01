@@ -86,15 +86,30 @@ static const ThrowableType *throwable_constructor(Java *j) {
 /* Java constructors carry a binary class name, C99 bindings throw named
  * records, and generated Error instances carry a simple type as their tag. */
 static const char catch_support[] =
-    "function $javaCatches(e:any, type:string):boolean { "
-    "const actual = typeof e.typeName === 'string' ? e.typeName : 'java.lang.' + "
-    "(typeof e.name === 'string' && e.name !== 'Error' ? e.name : e.message); "
-    "if (type === 'IndexOutOfBoundsException' && "
-    "    (actual === 'java.lang.ArrayIndexOutOfBoundsException' || "
-    "     actual === 'java.lang.StringIndexOutOfBoundsException')) return true; "
-    "return actual === 'java.lang.' + type || (type === 'ReflectiveOperationException' "
-    "&& (actual === 'java.lang.IllegalAccessException' || "
-    "actual === 'java.lang.NoSuchFieldException')); } ";
+    "const $errorBase:{[name:string]:string}={"
+    "ArrayIndexOutOfBoundsException:'IndexOutOfBoundsException',"
+    "StringIndexOutOfBoundsException:'IndexOutOfBoundsException',"
+    "NumberFormatException:'IllegalArgumentException',"
+    "IllegalThreadStateException:'IllegalArgumentException',"
+    "PatternSyntaxException:'IllegalArgumentException',"
+    "InputMismatchException:'NoSuchElementException',"
+    "IllegalAccessException:'ReflectiveOperationException',"
+    "NoSuchFieldException:'ReflectiveOperationException',"
+    "NoSuchMethodException:'ReflectiveOperationException',"
+    "ClassNotFoundException:'ReflectiveOperationException',"
+    "InstantiationException:'ReflectiveOperationException',"
+    "InvocationTargetException:'ReflectiveOperationException',"
+    "ReflectiveOperationException:'Exception',InterruptedException:'Exception',"
+    "CloneNotSupportedException:'Exception',IOException:'Exception',"
+    "FileNotFoundException:'IOException',EOFException:'IOException',"
+    "ReflectionException:'Exception',TimeoutException:'Exception',"
+    "RuntimeException:'Exception',Exception:'Throwable',Error:'Throwable'}; "
+    "function $javaCatches(e:any,type:string):boolean{"
+    "let n:string=typeof e.baseName==='string'?e.baseName:$errorName(e);"
+    "while(n!==type){if(n==='Throwable')return false;"
+    "const up=$errorBase[n];"
+    "n=up!==undefined?up:n.endsWith('Error')?'Error':'RuntimeException';}"
+    "return true;} ";
 
 /* Use the runtime error stack while preserving Java’s nullable message. */
 static const char throwable_support[] =

@@ -1,0 +1,75 @@
+/* ---- Methods of java.lang.Object and java.lang.System ---- */
+
+/* A method that every object has, for a value written since START. */
+static const char *object_member(Java *j, size_t start, const char *kind,
+                                 const char *name) {
+  int call = !strcmp(name, "equals") ? 1 : !strcmp(name, "hashCode") ? 2 : 3;
+  if (!token_is(&j->l, "(") || (call == 3 && strcmp(name, "toString"))) {
+    return NULL;
+  }
+  if (strcmp(kind, "Object") && !lookup(j->type_parameters, kind)) {
+    const Name *class = class_of(j, kind);
+    if (!class || class->prefix || class->is_interface || class->is_record ||
+        class->is_enum || find_member(j, kind, name, 1)) {
+      return NULL;
+    }
+  }
+  next(j);
+  j->objects = 1;
+  if (call == 1) {
+    write_word(j, ",");
+    size_t at = j->length;
+    const char *given = operation(j, 2);
+    if (box_object(j, given)) {
+      unbox(j, at, given);
+    }
+    write_word(j, ", false");
+  }
+  expect(j, ")");
+  wrap(j, start,
+       call == 1   ? "$objectEqual("
+       : call == 2 ? "$objectHash("
+                   : "$objectText(",
+       ")");
+  return call == 1 ? "boolean" : call == 2 ? "int" : "String";
+}
+
+static const char system_support[] =
+    "function $arrayCopy(a:any,i:number,b:any,k:number,n:number):void{"
+    "if(a===null||b===null)throw new Error('NullPointerException');"
+    "if(i<0||k<0||n<0||i+n>a.length||k+n>b.length)"
+    "throw new Error('ArrayIndexOutOfBoundsException');"
+    "if(a===b&&i<k)for(let x=n-1;x>=0;x--)b[k+x]=a[i+x];"
+    "else for(let x=0;x<n;x++)b[k+x]=a[i+x];} ";
+
+static const char *system_call(Java *j) {
+  static const char *const calls[][3] = {
+      {"currentTimeMillis", "Date.now()", "long"},
+      {"nanoTime", "Math.floor(performance.now() * 1000000)", "long"},
+      {"lineSeparator", "'\\n'", "String"}};
+  Lexer look = j->l;
+  if (!token_take(&look, "System") || !token_take(&look, ".") ||
+      lookup(j->declared_types, "System")) {
+    return NULL;
+  }
+  if (token_is(&look, "arraycopy")) {
+    while (!token_is(&j->l, "(")) {
+      next(j);
+    }
+    j->system = 1;
+    write_word(j, "$arrayCopy");
+    arguments(j);
+    return "void";
+  }
+  for (size_t i = 0; i < sizeof calls / sizeof *calls; i++) {
+    if (token_is(&look, calls[i][0])) {
+      while (!token_is(&j->l, ")")) {
+        next(j);
+      }
+      next(j);
+      write_word(j, calls[i][1]);
+      return calls[i][2];
+    }
+  }
+  return NULL;
+}
