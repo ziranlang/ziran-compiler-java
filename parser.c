@@ -80,6 +80,10 @@ typedef struct Name {
   struct Name *lexical; /* The class whose body declares this one. */
   int is_local, captures_self, delegates, is_field, is_default, is_private;
   const char *generics, *slot; /* SLOT is the property that holds a method. */
+  /* See start_order.h: called names, the calls of the bodies, the initializers. */
+  struct Name *startup;
+  const char *bodies;
+  int start_order, stages;
   unsigned self;
 } Name;
 
@@ -5578,6 +5582,7 @@ static void block_statement(Java *j) {
   }
 }
 
+#include "start_order.h"
 #include "constructors.h"
 #include "default_methods.h"
 #include "exceptions.h"
@@ -5796,7 +5801,11 @@ static void field_names(Java *j, Java *scan, const char *kind, const char *name,
     j->members->is_field = 1;
     j->members->arity = -1;
     j->members->is_final = scan->is_final;
+    Lexer value = scan->l;
     skip_initializer(scan);
+    if (!is_static) {
+      startup_calls(j, value, scan->l.token.start);
+    }
     if (!take(scan, ",")) {
       break;
     }
@@ -5844,10 +5853,14 @@ static void class_names(Java *j) {
       continue;
     }
     if (token_is(&scan.l, "{")) {
+      Lexer body = scan.l;
       if (is_static) {
         j->descriptor->lazy = 1;
       }
       skip_body(&scan);
+      if (!is_static) {
+        startup_calls(j, body, scan.l.token.start);
+      }
       continue;
     }
     scan.type_parameters = j->type_parameters;
@@ -5948,7 +5961,11 @@ static void class_names(Java *j) {
           j->descriptor->delegates = 1;
         }
         j->members->is_default = j->descriptor->is_interface && !is_static;
+        Lexer body = scan.l;
         skip_body(&scan);
+        if (constructor) {
+          startup_calls(j, body, scan.l.token.start);
+        }
         if (!token_is(&scan.l, ";")) {
           break;
         }
@@ -5989,12 +6006,28 @@ static void callback_annotation(Java *j, const char *name) {
 }
 
 /* The type and the initial value of a field. */
+/* The value of such a field is the same before its initializer runs. */
+static int constant_field(Java *j, const Name *declared) {
+  Lexer look = j->l;
+  int literal = declared->is_final &&
+                (look.token.kind == TOK_NUMBER || look.token.kind == TOK_STRING);
+  lex_next(&look);
+  return literal && (token_is(&look, ";") || token_is(&look, ","));
+}
+
 static void field(Java *j, const char *kind, const char *name, const Name *declared,
                   int is_static) {
   annotation(j, kind);
   write_word(j, "=");
   if (!take(j, "=")) {
     default_value(j, kind);
+    return;
+  }
+  if (!is_static && starts_late(j, j->descriptor) && !constant_field(j, declared)) {
+    default_value(j, kind);
+    write_word(j, format(j, "; %s this.%s =", next_stage(j), name));
+    expression(j, kind);
+    write_word(j, "; }");
     return;
   }
   int delay = is_static && j->descriptor->lazy && !declared->is_final;
@@ -6017,6 +6050,12 @@ static void member(Java *j, int interface) {
     write_word(j, "static");
   }
   if (token_is(&j->l, "{")) {
+    if (!is_static && starts_late(j, j->descriptor)) {
+      write_word(j, next_stage(j));
+      block(j);
+      write_word(j, "}");
+      return;
+    }
     if (!is_static) {
       write_word(j, format(j, "'[[initializer:%u]]' = (() =>", ++j->serial));
     } else {
@@ -6064,7 +6103,7 @@ static void member(Java *j, int interface) {
     name = format(j, "$default$%s", name);
     generics = both_generics(j, j->descriptor->generics, generics);
   }
-  int found = constructor && finds_constructor(j->descriptor);
+  int found = constructor && finds_constructor(j, j->descriptor);
   if (found) {
     int ordinal = 0;
     for (Deferred *d = j->descriptor->starts; d->start.token.start != named;
@@ -6511,11 +6550,13 @@ static void class_declaration(Java *j, Name *nested, int local, const char *anon
     for (int i = 0; i < arity; i++) {
       write_word(j, format(j, "%s$a%d: any", i ? "," : "", i));
     }
-    write_word(j, ") { super(");
+    int late = starts_late(j, j->descriptor);
+    write_word(j, late ? ") { super('$later'" : ") { super(");
     for (int i = 0; i < arity; i++) {
-      write_word(j, format(j, "%s$a%d", i ? "," : "", i));
+      write_word(j, format(j, "%s$a%d", i || late ? "," : "", i));
     }
-    write_word(j, "); }");
+    write_word(j, ");");
+    write_word(j, late ? format(j, "this.$start$%s(); }", j->owner) : "}");
   }
   if (enumeration) {
     enum_constants(j);
@@ -6539,7 +6580,7 @@ static void class_declaration(Java *j, Name *nested, int local, const char *anon
       *(m->overload ? &m->overload : &m->base) = slot;
     }
   }
-  if (finds_constructor(j->descriptor)) {
+  if (finds_constructor(j, j->descriptor)) {
     find_constructor(j);
   } else if (j->descriptor->constructors > 1) {
     dispatch_constructors(j);
@@ -6590,7 +6631,7 @@ static void class_declaration(Java *j, Name *nested, int local, const char *anon
     write_word(j,
                format(j, "static $enclosing: any = null; $outer: %s = %s.$enclosing;",
                       j->descriptor->outer->name, j->owner));
-    if (!j->descriptor->constructors) {
+    if (!j->descriptor->constructors && !starts_late(j, j->descriptor)) {
       write_word(
           j, format(j, "constructor($enclosing: %s) {", j->descriptor->outer->name));
       if (j->descriptor->base) {
@@ -6599,6 +6640,9 @@ static void class_declaration(Java *j, Name *nested, int local, const char *anon
       }
       write_word(j, "this.$outer = $enclosing; }");
     }
+  }
+  if (!anonymous && !j->descriptor->constructors && starts_late(j, j->descriptor)) {
+    late_constructor(j);
   }
   Deferred *part = j->descriptor->deferred;
   while (!take(j, "}")) {
@@ -6615,6 +6659,9 @@ static void class_declaration(Java *j, Name *nested, int local, const char *anon
   }
   if (!interface) {
     inherit_defaults(j);
+  }
+  if (starts_late(j, j->descriptor)) {
+    start_method(j);
   }
   if (open) {
     open_methods(j);

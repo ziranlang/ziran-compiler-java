@@ -29,9 +29,11 @@ static int shared_arity(const Name *class) {
   return 0;
 }
 
-static int finds_constructor(const Name *class) {
-  return class->constructors > 1 && !class->is_record &&
-         (class->base || class->outer || class->delegates || shared_arity(class));
+static int finds_constructor(Java *j, Name *class) {
+  return !class->is_record &&
+         ((class->constructors && starts_late(j, class)) ||
+          (class->constructors > 1 &&
+           (class->base || class->outer || class->delegates || shared_arity(class))));
 }
 
 static size_t open_bracket(Java *j, size_t at) {
@@ -162,7 +164,8 @@ static const char *constructor_start(Java *j, Lexer start, int ordinal, int *wid
 static void find_constructor(Java *j) {
   Java scope = *j;
   Name *class = j->descriptor;
-  write_word(j, "constructor(...$args: any[]) {");
+  int late = starts_late(j, class);
+  write_word(j, format(j, "constructor(...$args: any[]) { %s", take_later(j, class)));
   if (class->outer) {
     write_word(j, "const $enclosing = $args.shift();");
     if (class->base) {
@@ -196,15 +199,23 @@ static void find_constructor(Java *j) {
     for (int i = 0; i < width; i++) {
       tuple = format(j, "%s%sany", tuple, i ? ", " : "");
     }
-    write_word(j, width ? format(j, "super(...($super as [%s]));", tuple) : "super();");
+    const char *later = late_base(j) ? "'$later', " : "";
+    write_word(j, width ? format(j, "super(%s...($super as [%s]));", later, tuple)
+                        : format(j, "super(%.*s);", *later ? 8 : 0, later));
   }
   if (class->outer) {
     write_word(j, "this.$outer = $enclosing;");
   }
-  write_word(j, format(j,
-                       "for (let i = $then.length; i--;) { const $own = $then[i]; %s }"
-                       " }",
-                       bodies));
+  if (late) {
+    class->bodies = bodies;
+    write_word(j, format(j, "this.$then$%s = $then; %s } $then$%s: any[][] = [];",
+                         class->name, start_now(j, class), class->name));
+  } else {
+    write_word(j, format(j,
+                         "for (let i = $then.length; i--;) { const $own = $then[i]; %s "
+                         "} }",
+                         bodies));
+  }
   j->l = scope.l;
   j->consumed = scope.consumed;
   j->last = scope.last;
@@ -212,15 +223,19 @@ static void find_constructor(Java *j) {
 }
 
 static void base_constructor(Java *j) {
+  size_t at = j->length;
   write_word(j, "super");
-  base_arguments(j);
+  int count = base_arguments(j);
+  if (late_base(j)) {
+    wrap(j, open_bracket(j, at) + 1, count ? "'$later', " : "'$later'", "");
+  }
   write_word(j, ";");
 }
 
 /* Written in a constructor after its opening brace. */
 static void constructor_prologue(Java *j) {
   Name *class = j->descriptor, *base = class->base ? class_of(j, class->base) : NULL;
-  if (finds_constructor(class)) {
+  if (finds_constructor(j, class)) {
     if (explicit_constructor(j)) {
       while (!take(j, ";")) {
         next(j);
