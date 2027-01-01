@@ -157,7 +157,7 @@ static const char class_registry[] =
     "name, ''); "
     "} "
     /* The class of a NAME that a library knows, which may be an array or a number. */
-    "function $knownClass(name: string): $JavaClass { "
+    "export function $knownClass(name: string): $JavaClass { "
     "  const known = $javaTypes.get(name), codes = 'ZBSCIJFD', words = ['boolean', "
     "'byte', 'short', 'char', 'int', 'long', 'float', 'double']; "
     "  if (known) return known; "
@@ -172,6 +172,7 @@ static const char class_registry[] =
     "} "
     "function $markedClass(v: any): $JavaClass { "
     "  if (typeof v.typeName === 'string') return $namedClass(v.typeName); "
+    "  if (Array.isArray(v)) return $knownClass('[Ljava.lang.Object;'); "
     "  let name = ''; const parents: string[] = []; "
     "  for (const key in v) if (key.startsWith('[[java:')) { "
     "    if (name) parents.push(name); name = key.substring(7, key.length - 2); } "
@@ -204,6 +205,9 @@ static const char class_registry[] =
     "  if (typeof v === 'string') return $findClass('java.lang.String'); "
     "  if (typeof v === 'boolean') return $findClass('java.lang.Boolean'); "
     "  if (typeof v === 'bigint') return $findClass('java.lang.Long'); "
+    "  if (typeof v === 'number') return $findClass(Number.isInteger(v) ? "
+    "'java.lang.Integer' : 'java.lang.Double'); "
+    "  if (v.$box) return $findClass('java.lang.' + v.$box); "
     "  return v.$javaClass || $javaArrays.get(v) || $markedClass(v); "
     "} "
     "export function $isArray(v: any, type: $JavaClass): boolean { "
@@ -307,6 +311,15 @@ static const char *class_object(Java *j, const char *name) {
   Name *existing = lookup(j->literals, name);
   if (existing) {
     return existing->type;
+  }
+  Name *class = class_of(j, name);
+  if (class && class->home) {
+    /* A class of another file has one object, with its package in the name or not. */
+    for (Name *other = j->literals; other; other = other->next) {
+      if (class_of(j, other->name) == class) {
+        return other->type;
+      }
+    }
   }
   const char *component = "null";
   if (strchr(name, '[')) {
@@ -484,15 +497,20 @@ static void visible_annotations(Java *j, Name *item) {
     }
   }
   Name *seen = NULL;
+  Java scope = *j;
+  j->locals = NULL;
   for (unsigned depth = 0; d && depth < 160; depth++) {
+    j->descriptor = d;
+    j->owner = d->name;
+    j->members = d->members;
     for (Name *a = d->annotations; a; a = a->next) {
-      Name *type = lookup(j->declared_types, a->name);
+      Name *type = annotation_type(j, a->name);
       if (!type || !type->retained || (depth && !type->inherited) ||
-          lookup(seen, a->name)) {
+          lookup(seen, type->name)) {
         continue;
       }
-      declare(j, &seen, a->name, NULL, 0);
-      const char *name = binary_name(j, a->name);
+      declare(j, &seen, type->name, NULL, 0);
+      const char *name = binary_name(j, type->name);
       write_word(j, format(j, "%s.annotations.set('%s',() => [", item->type, name));
       int count = 0;
       for (Name *use = a; use; use = lookup(use->next, a->name)) {
@@ -503,25 +521,32 @@ static void visible_annotations(Java *j, Name *item) {
       }
       write_word(j, "]);");
       if (count > 1 && type->container) {
-        Name *container = lookup(j->declared_types, type->container);
+        Name *container = annotation_type(j, type->container);
         Name *element = container ? lookup(container->members, "value") : NULL;
-        if (!container || !container->retained || !element ||
-            strcmp(element->type, format(j, "%s[]", a->name))) {
+        size_t n = element ? strlen(element->type) : 0;
+        if (!container || !container->retained || n < 3 ||
+            element->type[n - 1] != ']' ||
+            annotation_type(j, piece(j, element->type, n - 2)) != type) {
           error(j, "invalid repeatable annotation container");
         }
         write_word(j, format(j, "%s.containers.set('%s','%s');", item->type,
-                             binary_name(j, type->container), name));
+                             binary_name(j, container->name), name));
       }
     }
     d = d->base ? lookup(j->declared_types, d->base) : NULL;
   }
+  j->descriptor = scope.descriptor;
+  j->owner = scope.owner;
+  j->members = scope.members;
+  j->locals = scope.locals;
 }
 
 /* The class of a field as a library reads it: its name, or an object of this unit. */
 static const char *reflected_kind(Java *j, const char *kind) {
   static const char *const plain[] = {
-      "int",    "long",    "short",   "byte",  "char",   "float", "double", "boolean",
-      "String", "Integer", "Boolean", "Float", "Double", "Long",  "Object", NULL};
+      "int",     "long",   "short",   "byte",      "char",  "float",  "double",
+      "boolean", "String", "Integer", "Boolean",   "Float", "Double", "Long",
+      "Object",  "Short",  "Byte",    "Character", NULL};
   if (!kind || !*kind) {
     return NULL;
   }
@@ -543,6 +568,16 @@ static const char *reflected_kind(Java *j, const char *kind) {
     return NULL;
   }
   return class->prefix ? format(j, "'%s'", class->name) : class_object(j, class->name);
+}
+
+/* What libGDX takes for the class of the elements of a field of KIND: the values of an
+ * ObjectMap or a Map of the JDK, else its first type argument. */
+static const char *held_kind(Java *j, const char *kind) {
+  size_t n = strcspn(kind, "<");
+  const char *first = kind_argument(j, kind, 0), *second = kind_argument(j, kind, 1);
+  int maps = second && n >= 3 && !strncmp(kind + n - 3, "Map", 3) &&
+             (n < 8 || strncmp(kind + n - 8, "ArrayMap", 8));
+  return maps ? second : first;
 }
 
 /* The names of all supertypes of KIND, each in quotes. */
@@ -706,6 +741,38 @@ static int asks(Java *j, const char *name) {
   return strstr(j->original->text, name) != NULL;
 }
 
+static int keeps_json(Java *j);
+static int library_source(Java *j, const char *file);
+
+/* Whether CLASS is a collection or a map of the Java library with a constructor without
+ * parameters. */
+static int plain_collection(Java *j, Name *class) {
+  if (!class || !class->home || class->is_interface || class->is_abstract ||
+      strncmp(binary_name(j, class->name), "java.util.", 10) ||
+      (class->constructors && !lookup(class->arities, "0"))) {
+    return 0;
+  }
+  const char *parents = parent_names(j, class->name, "", 0);
+  return strstr(parents, "'java.util.Collection'") ||
+         strstr(parents, "'java.util.Map'");
+}
+
+/* The collections that text written by libGDX can name, and the list for an interface.
+ */
+static void collection_objects(Java *j) {
+  if (!keeps_json(j) || library_source(j, j->original->path)) {
+    return;
+  }
+  for (Name *s = j->spelled->classes; s; s = s->next) {
+    if (plain_collection(j, s->library)) {
+      class_object(j, s->library->name);
+    }
+  }
+  if (library_reads_any(j) && class_of(j, "java.util.ArrayList")) {
+    class_object(j, class_of(j, "java.util.ArrayList")->name);
+  }
+}
+
 /* What a library needs to create an object of this class and to fill its fields. */
 static void reflect_class(Java *j, Name *item) {
   Name *class = strchr(item->name, '[') ? NULL : class_of(j, item->name);
@@ -718,7 +785,10 @@ static void reflect_class(Java *j, Name *item) {
     reflect_members(j, item, class);
   }
   int extends = !class->prefix && class->base && j->libraries->classes;
-  if (members || extends || asks(j, "getSuperclass") || asks(j, "isAssignableFrom")) {
+  int collection = class->is_interface && keeps_json(j) &&
+                   !strncmp(binary_name(j, class->name), "java.util.", 10);
+  if (members || extends || collection || asks(j, "getSuperclass") ||
+      asks(j, "isAssignableFrom")) {
     const char *base = class->base ? seen_kind(j, class, class->base) : "Object";
     base = class->is_interface ? NULL : piece(j, base, strcspn(base, "<"));
     write_word(j, format(j, "%s.parents = [%s];", item->type,
@@ -735,6 +805,15 @@ static void reflect_class(Java *j, Name *item) {
   }
   int created = j->libraries->classes || java_program(j, j->original->path) > 1 ||
                 asks(j, "newInstance");
+  if (keeps_json(j) && !own_module(j, class) && plain_collection(j, class)) {
+    write_word(j, format(j, "%s.create = () =>", item->type));
+    Reread saved =
+        reread(j, format(j, "new %s()", binary_name(j, class->name)), j->l.token.start);
+    expression(j, NULL);
+    resume_source(j, saved);
+    write_word(j, ";");
+    return;
+  }
   if (class->prefix || class->is_interface || class->is_annotation || class->is_local ||
       (class->home && !own_module(j, class)) || (!created && !class->is_enum)) {
     return;
@@ -764,9 +843,7 @@ static void reflect_class(Java *j, Name *item) {
       }
       const char *stored = m->is_field ? field_storage(j, owner, m) : m->name;
       fields = format(j, "%s'%s': %s, ", fields, stored, kind);
-      kind = reflected_kind(
-          j, kind_argument(j, type,
-                           strstr(kind, "Map'") != NULL && !strstr(kind, "ArrayMap'")));
+      kind = reflected_kind(j, held_kind(j, type));
       if (kind) {
         elements = format(j, "%s'%s': %s, ", elements, stored, kind);
       }
@@ -779,6 +856,7 @@ static void reflect_class(Java *j, Name *item) {
 /* Describe the classes of this file before the imports are written. The class of a
  * field can add a class whose fields follow. Other files describe their own. */
 static void describe_classes(Java *j) {
+  collection_objects(j);
   for (int found = 1; found;) {
     found = 0;
     for (Name *item = j->literals; item; item = item->next) {
@@ -818,7 +896,8 @@ static void emit_class_objects(Java *j) {
     error(j, "the class table of the Java library is missing");
   }
   write_import(j,
-               "$JavaClass, $class, $namedClass, $findClass, $forName, $javaArray, "
+               "$JavaClass, $class, $namedClass, $findClass, $forName, $knownClass, "
+               "$javaArray, "
                "$isArray, "
                "$getClass, "
                "$checkedStore",
@@ -994,9 +1073,11 @@ static const char *object_class(Java *j, size_t start, const char *kind, int fix
     return "Class";
   }
   class_object(j, "String");
-  class_object(j, "Boolean");
-  if (big_longs(j)) {
-    class_object(j, "Long");
+  for (size_t i = 0; i < sizeof box_names / sizeof *box_names; i++) {
+    if (any_kind(j, kind) || !strcmp(box_names[i][0], "Boolean") ||
+        (big_longs(j) && !strcmp(box_names[i][0], "Long"))) {
+      class_object(j, box_names[i][0]);
+    }
   }
   wrap(j, start, "$getClass(", ")");
   return "Class";

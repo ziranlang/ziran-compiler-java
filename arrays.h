@@ -49,6 +49,68 @@ static const char *array_call(Java *j) {
   if (!method) {
     return NULL;
   }
+  if (!strcmp(method, "deepToString") || !strcmp(method, "deepEquals")) {
+    while (j->l.token.start < look.token.start) {
+      next(j);
+    }
+    int equal = !strcmp(method, "deepEquals");
+    size_t call = j->length, first = call;
+    expect(j, "(");
+    const char *kind = operation(j, 2);
+    if (equal) {
+      expect(j, ",");
+      write_word(j, ",");
+      expression(j, NULL);
+    } else {
+      size_t n = strcspn(kind, "[");
+      const char *list = boxed(piece(j, kind, n));
+      for (const char *p = kind + n; *p; p += 2) {
+        list = format(j, "List<%s>", list);
+      }
+      text_function(j, "List<Double>");
+      wrap(j, first, format(j, "$kindText('%s',", list), ")");
+    }
+    expect(j, ")");
+    j->objects |= equal;
+    if (equal) {
+      wrap(j, call, "$objectStatic('deepEquals',", ")");
+    }
+    return equal ? "boolean" : "String";
+  }
+  int prefix = !strcmp(method, "parallelPrefix");
+  if (prefix || !strcmp(method, "setAll") || !strcmp(method, "parallelSetAll")) {
+    while (j->l.token.start < look.token.start) {
+      next(j);
+    }
+    int lambda, count = count_arguments(j, &lambda);
+    expect(j, "(");
+    write_word(j, prefix ? "$arrayPrefix(" : "$arraySet(");
+    const char *kind = operation(j, 2);
+    const char *element = piece(j, kind, strlen(kind) > 2 ? strlen(kind) - 2 : 0);
+    for (int i = 2; i < count; i++) {
+      expect(j, ",");
+      write_word(j, ",");
+      expression(j, "int");
+    }
+    expect(j, ",");
+    write_word(j, ",");
+    int which = !strcmp(element, "int")      ? 0
+                : !strcmp(element, "long")   ? 1
+                : !strcmp(element, "double") ? 2
+                                             : 3;
+    static const char *const functions[][2] = {
+        {"IntUnaryOperator", "IntBinaryOperator"},
+        {"IntToLongFunction", "LongBinaryOperator"},
+        {"IntToDoubleFunction", "DoubleBinaryOperator"}};
+    expression(j, which < 3
+                      ? format(j, "java.util.function.%s", functions[which][prefix])
+                      : format(j, "java.util.function.%s<%s>",
+                               prefix ? "BinaryOperator" : "IntFunction", element));
+    expect(j, ")");
+    write_word(j, ")");
+    j->array_functions = 1;
+    return "void";
+  }
   const char *names[] = {"equals", "compare",     "compareUnsigned", "mismatch",
                          "fill",   "sort",        "parallelSort",    "binarySearch",
                          "copyOf", "copyOfRange", "hashCode",        "toString",
@@ -80,6 +142,11 @@ static const char *array_call(Java *j) {
   int numbers = !strcmp(element, "double") || !strcmp(element, "float"),
       plain = numbers || !strcmp(element, "String") || numeric_rank(element) ||
               !strcmp(element, "boolean") || !strcmp(element, "char");
+  if (i == 11 && count == 1 && unboxed_kind(j, element) && text_function(j, element)) {
+    expect(j, ")");
+    number_text(j, start, format(j, "List<%s>", element));
+    return "String";
+  }
   const char *objects =
       (!plain || ordered || (i == 11 && numbers)) && uses_library(j)
           ? declare_qualified(j, "java.util.ObjectArrays", "ObjectArrays")
@@ -122,6 +189,15 @@ static const char *array_call(Java *j) {
          : i == 11          ? "String"
                             : "int";
 }
+
+static const char array_function_support[] =
+    "function $arraySet(a:any,f:any):void{"
+    "for(let i=0;i<a.length;i++)a[i]=f.call(i);} "
+    "function $arrayPrefix(a:any,...p:any[]):void{const own=p.length===1;"
+    "const l:number=own?0:p[0],h:number=own?a.length:p[1],f:any=p[p.length-1];"
+    "if(l>h)throw new Error('IllegalArgumentException');"
+    "if(l<0||h>a.length)throw new Error('ArrayIndexOutOfBoundsException');"
+    "for(let i=l+1;i<h;i++)a[i]=f.call(a[i-1],a[i]);} ";
 
 /* Array arguments are evaluated once, in source order. All range endpoints
  * are exclusive. Comparator ordering includes NaN and signed zero. */

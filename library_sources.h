@@ -29,6 +29,26 @@ static int binds_library(Java *j) {
   return j->libraries->classes != NULL;
 }
 
+/* The class of libGDX that gives this source values of any class, if it names one. Such
+ * a number gets its class from the program. */
+static const Name *library_reads_any(Java *j) {
+  static const char *const names[] = {
+      "com.badlogic.gdx.utils.reflect.ClassReflection",
+      "com.badlogic.gdx.utils.reflect.Field",
+      "com.badlogic.gdx.utils.reflect.Method",
+      "com.badlogic.gdx.utils.Json",
+  };
+  for (const Name *s = j->spelled->classes; s; s = s->next) {
+    const Name *class = s->library;
+    for (size_t i = 0; class && class->type && i < sizeof names / sizeof *names; i++) {
+      if (!strcmp(class->name, names[i])) {
+        return class;
+      }
+    }
+  }
+  return NULL;
+}
+
 /* The file of a class of java.util or of a package in it; nested classes have none. */
 static const char *library_file(Java *j, const char *name) {
   if (strncmp(name, "java.util.", 10) ||

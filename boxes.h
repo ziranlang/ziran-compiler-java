@@ -1,6 +1,7 @@
 /* ---- Boxed numbers ----
  * An Integer, Float, Boolean and so on is the plain value or null. Its class is known
- * from the source, so only a value of type Number or Object loses it. */
+ * from the source, so only a value of type Number or Object loses it. There it is an
+ * object with its class, except that a plain whole number is an Integer. */
 
 static const char *const box_names[][2] = {
     {"Integer", "int"},    {"Float", "float"},    {"Long", "long"},
@@ -86,13 +87,172 @@ static const char *boxed(const char *kind) {
   return kind;
 }
 
-/* The box that a value of type FROM needs as a TARGET of type Number, or nothing. */
+/* Whether KIND is a primitive type or the class of its boxes. */
+static int holds_number(Java *j, const char *kind) {
+  return unboxed_kind(j, kind) || unboxed_kind(j, boxed(kind));
+}
+
+static void use_wrappers(Java *j) {
+  j->wrappers = j->builders = j->math_calls = 1;
+  j->numeric |= 3;
+}
+
+/* The result of a lambda whose type only the lambda itself shows. Its address tells it
+ * from Object, so it may not be a constant that shares its bytes. */
+static char open_result[] = "Object";
+
+/* Whether values of any class of numbers can have the type KIND. */
+static int any_kind(Java *j, const char *kind) {
+  if (kind == open_result) {
+    return 0;
+  }
+  static const char *const names[] = {"Object", "Serializable", "java.io.Serializable",
+                                      "Comparable"};
+  size_t length = strcspn(kind, "<");
+  for (size_t i = 0; i < sizeof names / sizeof *names; i++) {
+    if (!strncmp(kind, names[i], length) && !names[i][length]) {
+      return !lookup(j->units, names[i]);
+    }
+  }
+  return 0;
+}
+
+/* The box that a value of type FROM needs as a TARGET of type Number or Object, or
+ * nothing. */
 static const char *number_box(Java *j, const char *target, const char *from) {
   const char *box = unboxed_kind(j, from) ? from : boxed(from);
-  return !strcmp(target, "Number") && !lookup(j->declared_types, target) &&
-                 unboxed_kind(j, box)
-             ? box
-             : NULL;
+  if (!unboxed_kind(j, box)) {
+    return NULL;
+  }
+  if (!strcmp(target, "Number") && !lookup(j->declared_types, target)) {
+    return box;
+  }
+  if (!any_kind(j, target) || !strcmp(box, "Integer") || !strcmp(box, "Boolean")) {
+    return NULL;
+  }
+  use_wrappers(j);
+  return box;
+}
+
+/* The text of a collection whose type names the class of its numbers. */
+static const char kind_text_support[] =
+    "function $joinedText(k:string,v:any,s:string):string{let out='';"
+    "const part=k.substring(k.indexOf('<')+1,k.length-1);"
+    "for(let i=0;i<v.size;i++)out+=(i?s:'')+$kindText(part,v.get(i));return out;} "
+    "function $kindText(k:string,v:any):string{if(v===null||v===undefined)return "
+    "'null';const number=typeof v==='number';"
+    "if(k==='Float'&&number)return $floatText(v);"
+    "if(k==='Double'&&number)return $builderDecimal(v);"
+    "if(k==='Character'&&number)return String.fromCharCode(v);"
+    "const start=k.indexOf('<');if(start<0&&Array.isArray(v)){const all:any=v;let "
+    "text='';"
+    "for(let i=0;i<all.length;i++)text+=(i?', ':'')+$kindText(k,all[i]);"
+    "return '['+text+']';}"
+    "if(start<0||v.$box)return String(v);"
+    "const a:string[]=[];let depth=0,s=start+1;"
+    "for(let i=s;i<k.length;i++){const c=k.charAt(i);if(c==='<')depth++;"
+    "else if(c==='>'&&depth>0)depth--;else if(depth===0&&(c===','||c==='>')){"
+    "a.push(k.substring(s,i).trim());s=i+1;}}"
+    "if(number)return $kindText(a[0],v);"
+    "if(typeof v.get==='function'&&typeof v.size==='number'&&a.length===1)"
+    "return '['+$joinedText(k,v,', ')+']';"
+    "if(a.length===2){if(typeof v.getKey==='function')"
+    "return $kindText(a[0],v.getKey())+'='+$kindText(a[1],v.getValue());"
+    "if(typeof v.entrySet!=='function')return String(v);let out='';"
+    "for(const i=v.entrySet().iterator();i.hasNext();){const e=i.next();"
+    "out+=(out?', ':'')+(e.getKey()===v?'(this Map)':$kindText(a[0],e.getKey()))+'='+"
+    "(e.getValue()===v?'(this Map)':$kindText(a[1],e.getValue()));}"
+    "return '{'+out+'}';}"
+    "if(typeof v.isPresent==='function')return v.isPresent()?"
+    "'Optional['+$kindText(a[0],v.get())+']':'Optional.empty';"
+    "if(typeof v.compareAndSet==='function')return $kindText(a[0],v.get());"
+    "if(Array.isArray(v)){const all:any=v;let text='';for(let i=0;i<all.length;i++)"
+    "text+=(i?', ':'')+$kindText(a[0],all[i]);return '['+text+']';}"
+    "if(typeof v.iterator!=='function'||typeof v.size!=='function')return String(v);"
+    "let out='';for(const i=v.iterator();i.hasNext();){const e=i.next();"
+    "out+=(out?', ':'')+(e===v?'(this Collection)':$kindText(a[0],e));}"
+    "return '['+out+']';} ";
+
+/* Whether CLASS of libGDX is a list with the text of one. */
+static int listed_kind(const Name *class) {
+  static const char *const names[] = {"Array", "SnapshotArray", "DelayedRemovalArray",
+                                      "Queue"};
+  const char *simple = strrchr(class->name, '.');
+  for (size_t i = 0; simple && i < sizeof names / sizeof *names; i++) {
+    if (!strcmp(simple + 1, names[i])) {
+      return 1;
+    }
+  }
+  return 0;
+}
+
+/* Whether KIND is a collection of numbers whose text depends on their class. */
+static int holds_reals(Java *j, const char *kind) {
+  const char *arguments = strchr(kind, '<');
+  int found = 0;
+  for (const char *p = arguments; p && *p && !found;) {
+    size_t n = strcspn(p, "<>, ");
+    found = (n == 5 && !strncmp(p, "Float", n)) ||
+            (n == 6 && !strncmp(p, "Double", n)) ||
+            (n == 9 && !strncmp(p, "Character", n));
+    p += n ? n : 1;
+  }
+  if (!found || kind[strlen(kind) - 1] != '>') {
+    return 0;
+  }
+  const char *owner = piece(j, kind, (size_t)(arguments - kind));
+  const Name *class = class_of(j, owner);
+  return any_kind(j, kind) || shipped_kind(j, owner) ||
+         (class && class->prefix && listed_kind(class));
+}
+
+static const char object_box_support[] =
+    "function $boxIs(t:string,v:any):boolean{"
+    "if(v===null||v===undefined)return false;"
+    "if(t==='Number')return typeof v==='number'||typeof v==='bigint'||v.$box?"
+    "v.$box!=='Character'&&v.$box!=='Boolean':"
+    "typeof v.doubleValue==='function'&&typeof v.longValue==='function';"
+    "if(typeof v==='bigint')return t==='Long';"
+    "if(typeof v==='number')return Number.isInteger(v)?t==='Integer':"
+    "t==='Float'||t==='Double';return v.$box===t;} "
+    "function $unboxAs(t:string,v:any):any{if(v===null||v===undefined)return null;"
+    "if(v.$box===t)return v.v;"
+    "if(typeof v==='bigint'?t!=='Long':typeof v!=='number'||t==='Integer'&&"
+    "!Number.isInteger(v))throw new Error('ClassCastException');return v;} ";
+
+/* Whether KIND is java.lang.Number. */
+static int number_class(Java *j, const char *kind) {
+  return !strcmp(kind, "Number") && !lookup(j->declared_types, kind) &&
+         !lookup(j->units, kind);
+}
+
+/* Takes a number of class NAME out of the object written since START. */
+static void unbox_object(Java *j, size_t start, const char *name) {
+  j->object_boxes = 1;
+  wrap(j, start, format(j, "$unboxAs('%s',", name), ")");
+}
+
+/* The value of a pattern for KIND, written as VALUE. */
+/* The type of a variable of type KIND, which can be an array. */
+static const char *stored_type(Java *j, const char *kind) {
+  size_t length = strlen(kind), n = length;
+  while (n > 2 && kind[n - 1] == ']' && kind[n - 2] == '[') {
+    n -= 2;
+  }
+  return n == length ? mapped_type(j, kind)
+                     : format(j, "%s%s", mapped_type(j, piece(j, kind, n)), kind + n);
+}
+
+static const char *pattern_value(Java *j, const char *kind, const char *value) {
+  if (number_class(j, kind)) {
+    use_wrappers(j);
+    return format(j, "$asNumber(%s)", value);
+  }
+  if (!unboxed_kind(j, kind) || !strcmp(kind, "Boolean")) {
+    return format(j, "%s as %s", value, stored_type(j, kind));
+  }
+  j->object_boxes = 1;
+  return format(j, "$unboxAs('%s',%s)", kind, value);
 }
 
 static int plain_kind(const char *kind) {

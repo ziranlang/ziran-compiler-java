@@ -51,7 +51,8 @@ static int changes_arguments(Java *j, const Name *class) {
   for (Name *n = lookup(class->members, "new"); n; n = lookup(n->next, "new")) {
     for (const Name *p = n->arguments; p; p = p->next) {
       Name *of = class_of(j, p->type);
-      if (!strcmp(p->type, "Number") || (floating(p->type) && big_longs(j)) ||
+      if (!strcmp(p->type, "Number") || any_kind(j, p->type) ||
+          (floating(p->type) && big_longs(j)) ||
           (j->libraries && of && !of->prefix && of->home)) {
         return 1;
       }

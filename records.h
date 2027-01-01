@@ -21,7 +21,9 @@ static void record_header(Java *j) {
 
 static void canonical_constructor(Java *j, int compact) {
   Name *scope = j->locals;
-  write_word(j, "constructor(");
+  write_word(j, j->descriptor->constructors > 1
+                    ? format(j, "$init%u(", names_count(j->descriptor->components))
+                    : "constructor(");
   for (Name *c = j->descriptor->components; c; c = c->next) {
     write_word(j, c->name);
     annotation(j, c->type);
@@ -41,10 +43,124 @@ static void canonical_constructor(Java *j, int compact) {
   j->locals = scope;
 }
 
+/* The name of class NAME without the classes around it. */
+static const char *simple_name(const char *name) {
+  const char *last = name;
+  for (const char *p = name; *p; p++) {
+    if ((*p == '$' || *p == '.') && p[1]) {
+      last = p + 1;
+    }
+  }
+  return last;
+}
+
+/* Declares a method of a record that its source does not write. */
+static int generated_method(Java *j, const char *name, const char *kind) {
+  for (Name *m = lookup(j->members, name); m; m = lookup(m->next, name)) {
+    if (m->is_method && !m->is_static &&
+        names_count(m->arguments) == (unsigned)!strcmp(name, "equals")) {
+      return 0;
+    }
+  }
+  declare(j, &j->members, name, kind, 0);
+  j->members->is_method = 1;
+  j->members->access = 1 + 16;
+  if (!strcmp(name, "equals")) {
+    j->members->arity = 1;
+    declare(j, &j->members->arguments, "value", "Object", 0);
+  }
+  return 1;
+}
+
+/* The methods of java.lang.Object, which go by the components of a record. */
+static void record_methods(Java *j) {
+  const Name *components = j->descriptor->components;
+  if (generated_method(j, "toString", "String")) {
+    write_word(j,
+               format(j, "toString(): string { return '%s['", simple_name(j->owner)));
+    for (const Name *c = components; c; c = c->next) {
+      write_word(j, format(j, " + '%s%s=' + ", c == components ? "" : ", ", c->name));
+      size_t start = j->length;
+      write_word(j, format(j, "this.%s", c->base));
+      number_text(j, start, c->type);
+    }
+    write_word(j, " + ']'; }");
+  }
+  if (generated_method(j, "hashCode", "int")) {
+    write_word(j, "hashCode(): number { let hash = 0;");
+    for (const Name *c = components; c; c = c->next) {
+      j->objects = 1;
+      write_word(j, "hash = (Math.imul(hash, 31) + $objectHash(");
+      size_t start = j->length;
+      write_word(j, format(j, "this.%s", c->base));
+      convert(j, start, "Object", c->type);
+      write_word(j, ")) | 0;");
+    }
+    write_word(j, "return hash; }");
+  }
+  if (generated_method(j, "equals", "boolean")) {
+    write_word(j, format(j,
+                         "equals(value: any): boolean { const other: any = value; "
+                         "return other instanceof %s",
+                         j->owner));
+    for (const Name *c = components; c; c = c->next) {
+      const char *plain = unboxed_kind(j, c->type) ? unboxed_kind(j, c->type) : c->type;
+      if (floating(plain)) {
+        j->boxes |= 1;
+        write_word(j, format(j, "&& $boxSame(this.%s, other.%s)", c->base, c->base));
+      } else if (numeric_rank(plain) || !strcmp(plain, "boolean") ||
+                 !strcmp(plain, "String")) {
+        write_word(j, format(j, "&& this.%s === other.%s", c->base, c->base));
+      } else {
+        j->objects = 1;
+        write_word(j, format(j, "&& $objectEqual(this.%s, other.%s, false)", c->base,
+                             c->base));
+      }
+    }
+    write_word(j, "; }");
+  }
+}
+
+/* The constructor that takes the components. */
+static void canonical_member(Java *j) {
+  declare(j, &j->members, "new", "void", 1);
+  Name *made = j->members, **tail = &made->arguments;
+  made->is_method = made->access = 1;
+  made->steps = j->descriptor->constructors - 1;
+  for (const Name *c = j->descriptor->components; c; c = c->next) {
+    declare(j, tail, c->name, c->type, 0);
+    tail = &(*tail)->next;
+    made->arity++;
+  }
+  declare(j, &j->descriptor->arities, format(j, "%d", made->arity), NULL, 0);
+}
+
+/* Gives the record that constructor if its source writes none. */
+static void implied_constructor(Java *j) {
+  for (Name *n = lookup(j->members, "new"); n; n = lookup(n->next, "new")) {
+    const Name *a = n->arguments, *c = j->descriptor->components;
+    while (a && c && !strcmp(a->type, c->type)) {
+      a = a->next;
+      c = c->next;
+    }
+    if (!a && !c) {
+      return;
+    }
+  }
+  j->descriptor->implied = 1;
+  j->descriptor->constructors += j->descriptor->constructors > 0;
+  canonical_member(j);
+}
+
 static void record_members(Java *j) {
   for (Name *c = j->descriptor->components; c; c = c->next) {
     write_word(j, c->base);
     annotation(j, c->type);
+    if (j->descriptor->constructors > 1) {
+      /* A method of the class sets it then, which TypeScript does not see. */
+      write_word(j, "=");
+      default_value(j, c->type);
+    }
     write_word(j, ";");
     if (!lookup(j->members, c->name)) {
       write_word(j, c->name);
@@ -55,7 +171,8 @@ static void record_members(Java *j) {
     declare(j, &j->members, c->name, c->type, 0);
     j->members->base = c->base;
   }
-  if (!j->descriptor->constructors) {
+  record_methods(j);
+  if (j->descriptor->implied) {
     canonical_constructor(j, 0);
   }
 }
@@ -102,13 +219,18 @@ static void enum_constants(Java *j) {
   const Name *unit = lookup(j->units, j->owner);
   int constructed = unit && unit->constructors,
       late = j->normalized && constants_start_late(j);
-  while (j->l.token.kind == TOK_NAME) {
+  while (j->l.token.kind == TOK_NAME || token_is(&j->l, "@")) {
+    Name *annotations = NULL, **last = &annotations;
+    while (token_is(&j->l, "@")) {
+      read_annotation(j, &last);
+    }
     const char *key = identifier(j);
     declare(j, tail, key, j->owner, 1);
     tail = &(*tail)->next;
     declare(j, &j->members, key, j->owner, 1);
     j->members->is_field = 1;
     j->members->access = 1 + 8 + 16 + 16384;
+    j->members->annotations = annotations;
     if (!j->normalized) {
       if (token_is(&j->l, "(")) {
         skip_balanced(j, "(", ")");

@@ -112,7 +112,11 @@ static const char *java_text_call(Java *j) {
   if (!token_is(&j->l, ")")) {
     do {
       write_word(j, ",");
+      size_t start = j->length;
       const char *type = operation(j, 2);
+      if (!strcmp(op, "valueOf") && (unboxed_kind(j, type) || holds_reals(j, type))) {
+        type = number_text(j, start, type) ? "String" : type;
+      }
       if (!count) {
         first = type;
       }

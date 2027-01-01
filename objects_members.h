@@ -37,6 +37,19 @@ static const char *object_member(Java *j, size_t start, const char *kind,
   if (!token_is(&j->l, "(") || (call == 3 && strcmp(name, "toString"))) {
     return NULL;
   }
+  if (call == 3 && holds_reals(j, kind)) {
+    next(j);
+    if (take(j, ")")) {
+      number_text(j, start, kind);
+    } else { /* Array.toString(separator) */
+      write_word(j, ",");
+      expression(j, "String");
+      expect(j, ")");
+      text_function(j, kind);
+      wrap(j, start, format(j, "$joinedText('%s',", kind), ")");
+    }
+    return "String";
+  }
   if (strcmp(kind, "Object") && !type_variable(j, kind)) {
     const Name *class = class_of(j, kind);
     if (!class || find_member(j, kind, name, 1)) {
@@ -56,7 +69,10 @@ static const char *object_member(Java *j, size_t start, const char *kind,
     size_t at = j->length;
     const char *given = operation(j, 2);
     if (box_object(j, given)) {
-      unbox(j, at, given);
+      given = unbox(j, at, given);
+    }
+    if (holds_number(j, given)) {
+      convert(j, at, "Object", given);
     }
     write_word(j, ", false");
   }

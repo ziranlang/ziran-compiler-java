@@ -957,6 +957,30 @@ static const char *lambda_argument(Java *j, const char *formal, const char **giv
              : argument_of(j, method->type, j->written, variable);
 }
 
+/* Whether METHOD is Map.of in library/, which takes its pairs as plain objects. */
+static int takes_pairs(Java *j, const Name *method) {
+  return method->variadic && !strcmp(method->name, "of") &&
+         names_count(method->parameters) == 2 && method->declaring &&
+         shipped_kind(j, method->declaring->name);
+}
+
+/* What every second of these KINDS from INDEX on has in common. */
+static const char *pair_argument(Java *j, const char **kinds, int count, int index) {
+  const char *common = NULL;
+  for (int i = index; i < count; i += 2) {
+    const char *object = box_object(j, kinds[i]);
+    const char *kind = object ? object : boxed(kinds[i]);
+    if (!*kind || !strcmp(kind, "null")) {
+      return NULL;
+    }
+    if (common && strcmp(common, kind)) {
+      return holds_number(j, kind) ? "Object" : NULL;
+    }
+    common = kind;
+  }
+  return common;
+}
+
 /* The type arguments of a call that passes values of these KINDS. With GIVEN a lambda
  * comes after them, and the call is where a value of j->expected belongs. */
 static const char *lambda_arguments(Java *j, Name *method, const char **kinds,
@@ -967,7 +991,19 @@ static const char *lambda_arguments(Java *j, Name *method, const char **kinds,
     for (int i = 0; i < count; i++) {
       const char *formal = parameter_kind(j, method, i, count);
       const char *given = *formal ? argument_of(j, formal, kinds[i], v->name) : NULL;
-      actual = given ? given : actual;
+      /* A number and a value of another class have only Object and the like in common.
+       */
+      if (given && actual && *given && strcmp(given, "null") &&
+          strcmp(actual, "null") &&
+          (holds_number(j, given) || holds_number(j, actual)) &&
+          strcmp(boxed(given), boxed(actual))) {
+        actual = "Object";
+      } else {
+        actual = given ? given : actual;
+      }
+    }
+    if (!actual && takes_pairs(j, method)) {
+      actual = pair_argument(j, kinds, count, v != method->parameters);
     }
     if (given && !actual) {
       actual = lambda_argument(j, formal, given, v->name);
@@ -986,6 +1022,17 @@ static const char *lambda_arguments(Java *j, Name *method, const char **kinds,
 static const char *inferred_arguments(Java *j, Name *method, const char **kinds,
                                       int count) {
   return lambda_arguments(j, method, kinds, count, NULL, NULL);
+}
+
+/* The type ARGUMENTS of METHOD, which follow parameter_index, as its source has them.
+ */
+static const char *declared_order(Java *j, const Name *method, const char *arguments) {
+  const char *out = "";
+  for (Name *v = method->parameters; v; v = v->next) {
+    out = format(j, "%s%s%s", out, *out ? "," : "",
+                 kind_argument(j, arguments, parameter_index(v)));
+  }
+  return format(j, "<%s>", out);
 }
 
 /* The type FORMAL of a lambda after the values of these KINDS. */
@@ -1093,6 +1140,43 @@ static int shown_by_lambda(Java *j, Name *method, int count) {
   return functions;
 }
 
+/* Whether argument INDEX of METHOD keeps the class of a number. A collection of Floats
+ * holds plain numbers, which a search in it must get too, though its parameter is an
+ * Object. */
+static int keeps_class(Java *j, Name *method, const char *receiver, int index,
+                       const char *parameter) {
+  if (!any_kind(j, parameter)) {
+    return 1;
+  }
+  int values = kind_argument(j, receiver, 1) && strstr(method->name, "Value") != NULL;
+  const char *held = kind_argument(j, receiver, values);
+  int holds_any = held && any_kind(j, held);
+  if (method->declaring->prefix) {
+    return !held || holds_any || method->is_static ||
+           !any_kind(j, method->original
+                            ? parameter_kind(j, method->original, index, index + 1)
+                            : "Object");
+  }
+  const Name *declared = method->original ? method->original : method;
+  const Name *p = declared->arguments;
+  for (int i = 0; p && p->next && i < index; i++) {
+    p = p->next;
+  }
+  return !shipped_kind(j, method->declaring->name) || !p || !p->type ||
+         strncmp(p->type, "Object", 6) || holds_any || (!held && !method->is_static);
+}
+
+/* Whether the variable of METHOD extends one of its class that stands for Object, as
+ * in <T extends K> get(T key). */
+static int bound_to_any(Java *j, const char *receiver, const Name *method,
+                        const Name *variable) {
+  const Name *declared = method->original ? method->original : method;
+  variable = lookup(declared->parameters, variable->name);
+  return variable && variable->type &&
+         lookup(method->declaring->parameters, variable->type) &&
+         any_kind(j, with_arguments(j, method->declaring, receiver, variable->type));
+}
+
 /* Write the arguments of a call, and the selected name before them. CALLED
  * replaces that name. Returns the kind of the result. */
 static const char *typed_call(Java *j, const char *receiver, const char *name,
@@ -1133,6 +1217,9 @@ static const char *typed_call(Java *j, const char *receiver, const char *name,
         error(j, format(j, "%s takes no such lambda", name));
       }
       j->written = NULL;
+      const Name *open = functional_method(j, formal);
+      j->open_lambda =
+          open && open->type && lookup(chosen->parameters, open->type) != NULL;
       expression(j, target);
       kinds[i] = lambda_kind(j, chosen, kinds, i, formal, given);
       starts[i] = ends[i] = j->length;
@@ -1195,6 +1282,11 @@ static const char *typed_call(Java *j, const char *receiver, const char *name,
       wrap(j, last, "...", "");
     }
   }
+  /* Whether the place of the result shows its type arguments. */
+  int placed = best && best->parameters && j->expected && *best->type &&
+               !token_is(&j->l, ".") && strchr(j->expected, '<') &&
+               class_of(j, best->type) &&
+               class_of(j, best->type) == class_of(j, j->expected);
   for (int i = count; best && i--;) {
     const char *parameter = parameter_kind(j, best, i, count);
     library_argument(j, best, parameter, starts[i], ends[i], kinds[i]);
@@ -1208,7 +1300,33 @@ static const char *typed_call(Java *j, const char *receiver, const char *name,
       ends[i] += unbox_part(j, starts[i], ends[i], kinds[i]);
       kinds[i] = unboxed_kind(j, kinds[i]) ? unboxed_kind(j, kinds[i]) : kinds[i];
     }
-    const char *number = number_box(j, parameter, kinds[i]);
+    const Name *variable = lookup(best->parameters, parameter);
+    const char *wanted = NULL;
+    if (variable) {
+      /* Arguments of several classes make the collection one of any object. */
+      const char *none[] = {NULL, NULL};
+      const char *made = lambda_kind(j, best, kinds, count, parameter, none);
+      wanted = placed ? argument_of(j, best->type, j->expected, parameter) : NULL;
+      parameter = (wanted && !strcmp(wanted, "Object")) || !strcmp(made, "Object") ||
+                          bound_to_any(j, receiver, best, variable)
+                      ? "Object"
+                      : parameter;
+    }
+    if (variable && !i && count > 1 && best->declaring->prefix && best->variadic &&
+        !wanted && any_kind(j, parameter) && !number_box(j, parameter, kinds[i])) {
+      wrap(j, ends[i], " as any)", "");
+      wrap(j, starts[i], "(", "");
+    }
+    const char *pair = NULL;
+    if (takes_pairs(j, best)) {
+      const Name *v = i % 2 ? best->parameters->next : best->parameters;
+      pair = placed ? argument_of(j, best->type, j->expected, v->name) : NULL;
+      pair = pair ? pair : pair_argument(j, kinds, count, i % 2);
+    }
+    const char *number = keeps_class(j, best, receiver, i, parameter) ||
+                                 (pair && !strcmp(pair, "Object"))
+                             ? number_box(j, parameter, kinds[i])
+                             : NULL;
     if (number) {
       wrap(j, ends[i], ")", "");
       wrap(j, starts[i], format(j, "$boxNumber('%s',", number), "");
@@ -1230,7 +1348,8 @@ static const char *typed_call(Java *j, const char *receiver, const char *name,
     write_word(j, format(j, ",%s", class_object(j, "String")));
   }
   if (best && takes_class(j, best, count)) {
-    written = typed_arguments(j, written, inferred_arguments(j, best, kinds, count));
+    written = typed_arguments(
+        j, written, declared_order(j, best, inferred_arguments(j, best, kinds, count)));
   }
   /* What no argument shows is what the place of the result expects. */
   int expected = best && best->parameters && j->expected && *best->type &&
@@ -1240,7 +1359,9 @@ static const char *typed_call(Java *j, const char *receiver, const char *name,
   if (expected && !count && !best->declaring->prefix && !called &&
       strchr(j->expected, '<') && !strchr(j->expected, '?')) {
     written = typed_arguments(
-        j, written, lambda_arguments(j, best, kinds, count, best->type, none));
+        j, written,
+        declared_order(j, best,
+                       lambda_arguments(j, best, kinds, count, best->type, none)));
   }
   if (*written == '=') {
     /* The entry has only a field for what Java also gives through a method. */
@@ -1586,6 +1707,7 @@ static Java *file_header(Java *j, const char *file) {
                  .spelled = spelled};
   unicode_input(unit);
   explicit_types(unit);
+  inner_annotations(unit);
   next(unit);
   if (take(unit, "package")) {
     path(unit, 0);

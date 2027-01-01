@@ -12,6 +12,7 @@ typedef struct JavaFile {
   int asks_classes, library; /* Class literals or getClass, and bound libraries. */
   int tests_arrays;          /* instanceof with an array type. */
   int reflects;              /* Uses the reflection of libGDX. */
+  int reads_json;            /* Names the class Json. */
   int binds;                 /* Names a package of a bound library. */
   int big_longs;             /* Needs all 64 bits of a long. */
   int opens;                 /* Calls a method that opens the address of a URL. */
@@ -105,6 +106,7 @@ static Name *used_files(Java *j, const char *file, JavaFile *asks) {
         token_is(&unit->l, "getClass") ||
         (selector && (token_is(&unit->l, "class") || token_is(&unit->l, "forName")));
     asks->reflects |= token_is(&unit->l, "ClassReflection");
+    asks->reads_json |= token_is(&unit->l, "Json");
     asks->opens |= selector && (token_is(&unit->l, "openConnection") ||
                                 token_is(&unit->l, "openStream"));
     if (token_is(&unit->l, "instanceof")) {
@@ -276,6 +278,16 @@ static int reflects(Java *j) {
     }
   }
   return 0;
+}
+
+/* Whether the program lets libGDX write and read objects as text. */
+static int keeps_json(Java *j) {
+  int json = 0, library = 0;
+  for (JavaFile *known = *program_files(j); known; known = known->next) {
+    json |= known->reads_json;
+    library |= known->library;
+  }
+  return json && library;
 }
 
 static int same_group(Java *j, const char *file) {

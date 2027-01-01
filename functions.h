@@ -232,6 +232,9 @@ static Name *fn_descriptor(Java *j, const char *target, const JavaFn *fn) {
   *m = (Name){.name = fn->method,
               .type = fn_arg(j, target, fn->result),
               .parameter = fn_arg(j, target, fn->a)};
+  if (fn->result && *fn->result == '$' && !strcmp(m->type, "unknown")) {
+    m->type = "Object"; /* Its name here has become the one of TypeScript. */
+  }
   if (!strcmp(fn->name, "java.util.concurrent.Callable")) {
     m->thrown = "Exception";
   }

@@ -23,6 +23,9 @@ static const char *format_arguments(Java *j, int more) {
     }
     const char *plain = unboxed_kind(j, object ? object : kind);
     plain = plain ? plain : kind;
+    if (holds_reals(j, kind)) {
+      number_text(j, start, kind);
+    }
     const char *letter = "o";
     for (size_t i = 0; i < sizeof format_kinds / sizeof *format_kinds; i++) {
       if (!strcmp(plain, format_kinds[i][0])) {
@@ -112,7 +115,9 @@ static const char format_support[] =
     "if(c!=='%'){const at=flags.includes('<')?last:index>=0?index:next++;last=at;"
     "if(at<0||at>=a.length)throw new Error(\"MissingFormatArgumentException: "
     "Format specifier '\"+p.substring(from,i)+\"'\");"
-    "const v=a[at];let t=spread?'o':kinds.charAt(at);"
+    "let v=a[at];let t=spread?'o':kinds.charAt(at);"
+    "if(t==='o'&&v!==null&&v!==undefined&&v.$box){const k=v.$box;"
+    "t=k==='Short'?'h':k==='Byte'?'y':k.charAt(0).toLowerCase();v=v.v;}"
     "if(t==='o')t=typeof v==='bigint'?'l':typeof "
     "v==='number'?Number.isInteger(v)?'l':'d':"
     "typeof v==='boolean'?'b':'o';"

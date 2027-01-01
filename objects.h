@@ -35,7 +35,27 @@ static const char *objects_call(Java *j) {
   }
   j->objects = 1;
   write_word(j, "$objectStatic");
-  argument_list(j, format(j, "'%s'", op));
+  if ((i > 1 && i < 4) || i == 5 || i == 6 || i == 10) {
+    /* The class of a number decides here. */
+    expect(j, "(");
+    write_word(j, format(j, "('%s'", op));
+    while (!token_is(&j->l, ")")) {
+      write_word(j, ",");
+      size_t start = j->length;
+      if (i == 10) {
+        number_text(j, start, operation(j, 2));
+      } else {
+        expression(j, "Object");
+      }
+      if (!take(j, ",")) {
+        break;
+      }
+    }
+    expect(j, ")");
+    write_word(j, ")");
+  } else {
+    argument_list(j, format(j, "'%s'", op));
+  }
   return i < 4 ? "boolean" : i < 10 ? "int" : i == 10 ? "String" : "";
 }
 
