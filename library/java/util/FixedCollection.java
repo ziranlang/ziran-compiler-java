@@ -41,4 +41,8 @@ class FixedCollection<E> extends AbstractCollection<E> {
   public Iterator<E> iterator() {
     return new FixedCursor<E>(values.iterator());
   }
+
+  public String toString() {
+    return values.toString();
+  }
 }

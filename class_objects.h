@@ -116,6 +116,9 @@ static const char class_support[] =
     "this.name); "
     "    return $findClass(this.parent); "
     "  } "
+    "  equals(other: unknown): boolean { return other === this; } "
+    "  hashCode(): number { let h = 7; for (let i = 0; i < this.name.length; i++) "
+    "h = (Math.imul(h, 31) + this.name.charCodeAt(i)) | 0; return h; } "
     "  isAssignableFrom(t: $JavaClass): boolean { "
     "    if (this === t) return true; if (t.isPrimitive()) return false; "
     "    if (this.name === 'java.lang.Object') return true; "
@@ -274,7 +277,7 @@ static const char *binary_name(Java *j, const char *name) {
   }
   Name *descriptor = reified_declaration(j, name);
   if (descriptor && descriptor->type) {
-    return descriptor->type;
+    return descriptor->type + (*descriptor->type == '$');
   }
   name = descriptor && descriptor->binary ? descriptor->binary : name;
   const SdkType *common =
@@ -1043,9 +1046,6 @@ static void inspect_selectors(Java *j) {
     if (selector && (token_is(&scan, "gc") || token_is(&scan, "runFinalization"))) {
       j->finalization = 1;
     }
-    if (selector && token_is(&scan, "setOut")) {
-      j->redirect = 1;
-    }
     selector = token_is(&scan, ".");
     if (!selector && scan.at >= through) {
       size_t at = next_mark(j, scan.at, 1);
@@ -1083,7 +1083,8 @@ static const char *object_class(Java *j, size_t start, const char *kind, int fix
   }
   class_object(j, "String");
   for (size_t i = 0; i < sizeof box_names / sizeof *box_names; i++) {
-    if (any_kind(j, kind) || !strcmp(box_names[i][0], "Boolean") ||
+    if (any_kind(j, kind) || !strcmp(kind, "Number") ||
+        !strcmp(box_names[i][0], "Boolean") ||
         (big_longs(j) && !strcmp(box_names[i][0], "Long"))) {
       class_object(j, box_names[i][0]);
     }

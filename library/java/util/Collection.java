@@ -24,9 +24,24 @@ public interface Collection<E> extends Iterable<E> {
 
   boolean retainAll(Collection<E> other);
 
-  boolean removeIf(Predicate<E> test);
+  default boolean removeIf(Predicate<E> test) {
+    boolean changed = false;
+    Iterator<E> each = iterator();
+    while (each.hasNext()) {
+      if (test.test(each.next())) {
+        each.remove();
+        changed = true;
+      }
+    }
+    return changed;
+  }
 
-  void forEach(Consumer<E> action);
+  default void forEach(Consumer<E> action) {
+    Iterator<E> each = iterator();
+    while (each.hasNext()) {
+      action.accept(each.next());
+    }
+  }
 
   void clear();
 

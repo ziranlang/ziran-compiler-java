@@ -88,7 +88,8 @@ static const char *xml_stax_call(Java *j) {
     next(j);
   }
   if (xml_stax_io_type(owner)) {
-    j->xml_stax_io = j->redirect = 1;
+    j->streams |= STREAM_VIEWS | STREAM_OCTETS;
+    j->xml_stax_io = 1;
   }
   j->xml_stax = 1;
   write_word(j, format(j, "%s.%s", xml_stax_type(owner), method));
@@ -203,7 +204,7 @@ static const char xml_stax_support[] =
     "let out='<'+(this.name.u?\"['\"+this.name.u+\"']:\":'')+this.qualified();for(let "
     "i=0;i<this.attrs.length;i++)out+=' '+this.attrs[i].encoded();for(let "
     "j=0;j<this.spaces.length;j++)out+=' '+this.spaces[j].encoded();return out+'>';} "
-    "writeAsEncodedUnicode(w:any){w.write(this.encoded());} "
+    "writeAsEncodedUnicode(w:any){$plainOutput(w).write(this.encoded());} "
     "} "
     "class $StaxFactory { "
     "location:any=new $StaxLocation(); "

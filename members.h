@@ -176,7 +176,8 @@ static Name *library_class(Java *j, const char *name) {
     free(names);
   }
   for (Name *p = j->libraries->packages; p; p = p->next) {
-    if (jdk ? strstr(j->original->text, p->name) != NULL
+    if (jdk ? strstr(j->original->text, p->name) != NULL ||
+                  (!strncmp(name, "java.nio.", 9) && program_binds(j))
             : !strncmp(name, p->name, strlen(p->name))) {
       load_library(j, p->type);
     }
@@ -981,6 +982,74 @@ static const char *pair_argument(Java *j, const char **kinds, int count, int ind
   return common;
 }
 
+static int counts_as_number(const char *kind) {
+  return numeric_rank(kind) ? strcmp(kind, "char") != 0
+                            : !strcmp(kind, "Integer") || !strcmp(kind, "Double") ||
+                                  !strcmp(kind, "Float") || !strcmp(kind, "Long") ||
+                                  !strcmp(kind, "Short") || !strcmp(kind, "Byte") ||
+                                  !strcmp(kind, "Number");
+}
+
+/* The nearest class that KIND extends, or else an interface that it has, which OTHER
+ * has as well. */
+static const char *shared_base(Java *j, const char *kind, const char *other,
+                               int interfaces, unsigned depth) {
+  Name *class = class_of(j, kind);
+  if (!class || depth > 60) {
+    return NULL;
+  }
+  if (!class->is_interface == !interfaces && subclass_of(j, other, class, 0)) {
+    return kind;
+  }
+  const char *found = NULL;
+  for (Name *i = interfaces ? class->interfaces : NULL; i && !found; i = i->next) {
+    found = shared_base(j, with_arguments(j, class, kind, seen_kind(j, class, i->name)),
+                        other, interfaces, depth + 1);
+  }
+  return found || !class->base
+             ? found
+             : shared_base(
+                   j, with_arguments(j, class, kind, seen_kind(j, class, class->base)),
+                   other, interfaces, depth + 1);
+}
+
+/* What values of two kinds have in common. */
+static const char *shared_kind(Java *j, const char *a, const char *b) {
+  if (!*a || !strcmp(a, "null") || !strcmp(boxed(a), boxed(b))) {
+    return b;
+  }
+  if (!*b || !strcmp(b, "null")) {
+    return a;
+  }
+  if (counts_as_number(a) && counts_as_number(b)) {
+    return "Number";
+  }
+  const char *found = shared_base(j, a, b, 0, 0);
+  found = found ? found : shared_base(j, a, b, 1, 0);
+  return found ? found : "Object";
+}
+
+/* Whether the values for one type parameter of METHOD have different kinds, which the
+ * generated source has to say. */
+static int mixes_kinds(Java *j, Name *method, const char **kinds, int count) {
+  for (Name *v = method->declaring->prefix ? NULL : method->parameters; v;
+       v = v->next) {
+    const char *first = NULL;
+    for (int i = 0; i < count; i++) {
+      const char *formal = parameter_kind(j, method, i, count);
+      const char *given = *formal ? argument_of(j, formal, kinds[i], v->name) : NULL;
+      if (!given || !*given || !strcmp(given, "null")) {
+        continue;
+      }
+      if (first && strcmp(boxed(first), boxed(given))) {
+        return 1;
+      }
+      first = given;
+    }
+  }
+  return 0;
+}
+
 /* The type arguments of a call that passes values of these KINDS. With GIVEN a lambda
  * comes after them, and the call is where a value of j->expected belongs. */
 static const char *lambda_arguments(Java *j, Name *method, const char **kinds,
@@ -991,16 +1060,7 @@ static const char *lambda_arguments(Java *j, Name *method, const char **kinds,
     for (int i = 0; i < count; i++) {
       const char *formal = parameter_kind(j, method, i, count);
       const char *given = *formal ? argument_of(j, formal, kinds[i], v->name) : NULL;
-      /* A number and a value of another class have only Object and the like in common.
-       */
-      if (given && actual && *given && strcmp(given, "null") &&
-          strcmp(actual, "null") &&
-          (holds_number(j, given) || holds_number(j, actual)) &&
-          strcmp(boxed(given), boxed(actual))) {
-        actual = "Object";
-      } else {
-        actual = given ? given : actual;
-      }
+      actual = given && actual ? shared_kind(j, actual, given) : given ? given : actual;
     }
     if (!actual && takes_pairs(j, method)) {
       actual = pair_argument(j, kinds, count, v != method->parameters);
@@ -1221,6 +1281,16 @@ static int lambda_choice(Java *j, Name *methods, int index, int count) {
   return kinds == 3;
 }
 
+/* The end of what is written, without the line breaks after it: TypeScript reads no
+ * "as" on a new line. */
+static size_t line_end(Java *j) {
+  size_t end = j->length;
+  while (end && (j->buffer[end - 1] == ' ' || j->buffer[end - 1] == '\n')) {
+    end--;
+  }
+  return end;
+}
+
 /* Write the arguments of a call, and the selected name before them. CALLED
  * replaces that name. Returns the kind of the result. */
 static const char *typed_call(Java *j, const char *receiver, const char *name,
@@ -1268,9 +1338,10 @@ static const char *typed_call(Java *j, const char *receiver, const char *name,
       const Name *open = functional_method(j, formal);
       j->open_lambda =
           open && open->type && lookup(chosen->parameters, open->type) != NULL;
+      starts[i] = j->length;
       expression(j, target);
       kinds[i] = lambda_kind(j, chosen, kinds, i, formal, given);
-      starts[i] = ends[i] = j->length;
+      ends[i] = line_end(j);
       continue;
     }
     size_t value = last = j->length;
@@ -1291,7 +1362,7 @@ static const char *typed_call(Java *j, const char *receiver, const char *name,
       kinds[i] = "null";
     }
     starts[i] = value;
-    ends[i] = j->length;
+    ends[i] = line_end(j);
   }
   expect(j, ")");
   Name *best = NULL;
@@ -1370,6 +1441,8 @@ static const char *typed_call(Java *j, const char *receiver, const char *name,
       parameter = (wanted && !strcmp(wanted, "Object")) || !strcmp(made, "Object") ||
                           bound_to_any(j, receiver, best, variable)
                       ? "Object"
+                  : (wanted && !strcmp(wanted, "Number")) || !strcmp(made, "Number")
+                      ? "Number"
                       : parameter;
     }
     if (variable && !i && count > 1 && best->declaring->prefix && best->variadic &&
@@ -1398,6 +1471,7 @@ static const char *typed_call(Java *j, const char *receiver, const char *name,
     }
   }
   const char *written = called ? called : best ? member_slot(j, best, 1) : name;
+  j->callee = best;
   if (called && best && best->declaring->prefix && !strcmp(name, "new")) {
     const char *factory = member_slot(j, best, 1);
     j->factory = strcmp(factory, "new") ? factory : NULL;
@@ -1407,7 +1481,7 @@ static const char *typed_call(Java *j, const char *receiver, const char *name,
     /* A class object knows the classes of the program. */
     write_word(j, format(j, ",%s", class_object(j, "String")));
   }
-  if (best && takes_class(j, best, count)) {
+  if (best && (takes_class(j, best, count) || mixes_kinds(j, best, kinds, count))) {
     written = typed_arguments(
         j, written, declared_order(j, best, inferred_arguments(j, best, kinds, count)));
   }
@@ -1842,7 +1916,8 @@ static Name *source_class(Java *j, const char *name) {
 
 /* A class of java.util that this source need not import, since a library uses it. */
 static Name *jdk_class(Java *j, const char *name) {
-  const char *file = uses_library(j) ? library_file(j, name) : NULL;
+  const char *file =
+      shipped_package(name) || uses_library(j) ? library_file(j, name) : NULL;
   return file ? lookup(source_file(j, file)->units, strrchr(name, '.') + 1) : NULL;
 }
 
@@ -1918,6 +1993,32 @@ static int nested_source(Java *j) {
 
 /* ---- Uses in expressions ---- */
 
+/* Whether KIND has methods called NAME both of its own and of its objects. Only the
+ * arguments tell which of them a call means. */
+static int mixed_methods(Java *j, const char *kind, const char *name) {
+  Name *methods = NULL;
+  collect_members(j, kind, name, 1, &methods, 0);
+  for (Name *m = methods; m; m = m->next) {
+    if (m->is_static != methods->is_static) {
+      return 1;
+    }
+  }
+  return 0;
+}
+
+/* Where an object of a library keeps the field MEMBER of RECEIVER, if its entry does
+ * not tell, or NULL. */
+static const char *kept_field(Java *j, const char *receiver, const Name *member) {
+  Name *class = class_of(j, receiver);
+  const Name *slot = NULL;
+  for (int i = 0; i < 60 && class && !slot && !member->is_method; i++) {
+    slot = class->prefix ? lookup(class->slots, member->name) : NULL;
+    class = class->base ? class_of(j, seen_kind(j, class, class->base)) : NULL;
+  }
+  return slot && !slot->signature && !strncmp(slot->overload, "__", 2) ? slot->overload
+                                                                       : NULL;
+}
+
 /* The rest of a use, after the expression that owns the member. */
 static const char *member_use(Java *j, const char *receiver, Name *member) {
   const char *kind;
@@ -1927,7 +2028,10 @@ static const char *member_use(Java *j, const char *receiver, Name *member) {
     /* A subclass in a library can keep the field of its base in another place. */
     Name *seen = class_of(j, receiver),
          *own = seen && seen->prefix ? lookup(seen->slots, member->name) : NULL;
-    write_word(j, own && !own->signature ? own->overload : member_slot(j, member, 0));
+    const char *kept = kept_field(j, receiver, member);
+    write_word(j, kept                     ? kept
+                  : own && !own->signature ? own->overload
+                                           : member_slot(j, member, 0));
     kind = member->type;
     j->variable_result = returns_variable(member);
   }
@@ -1951,6 +2055,7 @@ static int captured_local(Java *j, const Name *local) {
 /* A simple name that is not a local variable: a member of this class or of an
  * enclosing one, an inherited member, or a static import from a library. */
 static const char *scoped_name(Java *j, const char *name) {
+  j->library_member = j->loose_dot = 0;
   const char *inherited = interface_call(j);
   if (inherited) {
     return inherited;
@@ -1997,13 +2102,29 @@ static const char *scoped_name(Java *j, const char *name) {
       return NULL;
     }
     next(j);
+    size_t start = j->length;
+    const char *result = NULL;
+    int mixed = call && mixed_methods(j, kind, name);
+    if (mixed) {
+      result = member_use(j, kind, member);
+      member = j->callee ? j->callee : member;
+    }
     const char *owner = member->is_static
                             ? started_class(j, member->declaring, member,
                                             static_name(j, member->declaring))
                             : enclosing_instance(j, class);
-    write_word(j, owner ? owner : "this");
-    write_word(j, ".");
-    return member_use(j, kind, member);
+    owner = format(j, "%s.", owner ? owner : "this");
+    if (mixed) {
+      wrap(j, start, owner, "");
+      return result;
+    }
+    write_word(j, owner);
+    size_t dot = j->length;
+    while (j->buffer[--dot] != '.') {
+    }
+    result = member_use(j, kind, member);
+    j->loose_dot = kept_field(j, kind, member) ? dot : 0;
+    return result;
   }
   Name *import = lookup(j->static_imports, name);
   Name *class = import ? class_of(j, import->type) : NULL;
@@ -2110,6 +2231,7 @@ static const char *member_access(Java *j, const char *kind, const char *name) {
   int loose =
       call && class->prefix &&
       (extends_source(j, class) || (big_longs(j) && passes_longs(j, kind, name)));
+  loose |= kept_field(j, kind, member) != NULL;
   size_t dot = j->length;
   write_word(j, ".");
   const char *result = member_use(j, kind, member);
@@ -2168,7 +2290,7 @@ static const char *library_base(Java *j, const char *kind) {
 static int implemented_by_shape(Java *j, const char *kind) {
   Name *class = class_of(j, kind);
   return class ? class->prefix && !class->type
-               : comparable_kind(j, kind) ||
+               : comparable_kind(j, kind) || loose_type(kind) ||
                      !strncmp(kind, "java.util.Comparator", 20) ||
                      !strncmp(kind, "java.util.function.", 19) ||
                      !strcmp(kind, "java.lang.Runnable") ||

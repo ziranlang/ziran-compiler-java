@@ -21,33 +21,48 @@ static void resource_block(Java *j) {
   write_word(j, "{");
   do {
     take(j, "final");
-    const char *key;
+    const char *key, *kind;
     write_word(j, "const");
-    if (after(j, ")") || after(j, ";")) {
+    if (after(j, ")") || after(j, ";") || after(j, ".")) {
       key = format(j, "$resource%u", ++j->serial);
       write_word(j, key);
       write_word(j, "=");
-      expression(j, NULL);
+      kind = operation(j, 2);
     } else {
-      const char *kind = type(j);
-      key = identifier(j);
+      kind = type(j);
+      key = declare_local(j, identifier(j), kind);
+      Name *resource = j->locals;
       write_word(j, key);
       if (strcmp(kind, "var")) {
         annotation(j, kind);
       }
       expect(j, "=");
       write_word(j, "=");
-      expression(j, kind);
-      declare(j, &j->locals, key, kind, 0);
+      if (!null_branch(j)) {
+        expression(j, kind);
+      }
+      kind = resource->type;
     }
-    declare(j, &resources, key, NULL, 0);
-    write_word(j, "; try {");
+    Name *close = find_member(j, kind, "close", 1);
+    while (close && (strcmp(close->name, "close") || close->arity)) {
+      close = close->next;
+    }
+    declare(j, &resources, key, close ? member_slot(j, close, 1) : "close", 0);
+    write_word(j, format(j, "; let $failed%u: any; try {", ++j->serial));
+    resources->arity = (int)j->serial;
   } while (take(j, ";") && !token_is(&j->l, ")"));
   expect(j, ")");
   block(j);
+  j->closes = 1;
   for (Name *r = resources; r; r = r->next) {
+    /* An error while closing is a part of the one that came before it. */
     write_word(
-        j, format(j, "} finally { if (%s != null) %s.close(); }", r->name, r->name));
+        j, format(j,
+                  "} catch ($e: any) { $failed%d = $e; throw $e; } finally { if (%s != "
+                  "null) { if ($failed%d === undefined) %s.%s(); else try { %s.%s(); } "
+                  "catch ($x: any) { $errorSuppress($failed%d, $x); } } }",
+                  r->arity, r->name, r->arity, r->name, r->type, r->name, r->type,
+                  r->arity));
   }
   write_word(j, "}");
   j->locals = scope;

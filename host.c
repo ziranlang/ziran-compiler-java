@@ -1,4 +1,5 @@
 #define _POSIX_C_SOURCE 200809L
+#include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/utsname.h>
@@ -7,6 +8,28 @@
 
 /* The native methods of library/java/lang: rests, stacks that go on later, the
  * environment, the local time, the arguments and the end of the program. */
+
+/* A double from the two halves of its bits, and the halves of a double. */
+double java_realOf(int high, int low) {
+  uint64_t bits = (uint64_t)(uint32_t)high << 32 | (uint32_t)low;
+  double value;
+  memcpy(&value, &bits, sizeof value);
+  return value;
+}
+
+static uint64_t real_bits(double value) {
+  uint64_t bits;
+  memcpy(&bits, &value, sizeof bits);
+  return bits;
+}
+
+int java_realHigh(double value) {
+  return (int)(real_bits(value) >> 32);
+}
+
+int java_realLow(double value) {
+  return (int)(uint32_t)real_bits(value);
+}
 
 /* Rests the program for MILLISECONDS. */
 void java_pause(double milliseconds) {
@@ -47,6 +70,16 @@ zx_value java_arguments(void) {
   zx_value first = zxv_get(words, zxv_number(0));
   int bare = zxv_truth(zxv_method1(first, "endsWith", zxv_string("ziran-run")));
   return zxv_method1(words, "slice", zxv_number(1 + bare));
+}
+
+/* What an error keeps beside its message, or null. */
+zx_value java_errorPart(zx_value error, zx_value name) {
+  zx_value part = zxv_get(error, name);
+  return zxv_equal(part, zxv_undefined()) ? zxv_null() : part;
+}
+
+void java_errorKeep(zx_value error, zx_value name, zx_value value) {
+  zxv_set(error, name, value);
 }
 
 double java_heap(void) {

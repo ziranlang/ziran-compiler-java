@@ -85,6 +85,42 @@ static const char *object_member(Java *j, size_t start, const char *kind,
   return call == 1 ? "boolean" : call == 2 ? "int" : "String";
 }
 
+/* wait, notify or notifyAll of the object that the text since START gives. */
+static int monitor_member(Java *j, size_t start, const char *name) {
+  int all = !strcmp(name, "notifyAll");
+  if (!strcmp(name, "wait") && take(j, "(")) {
+    j->threads = 1;
+    wrap(j, start, "$Turn.rest(", ",");
+    if (token_is(&j->l, ")")) {
+      write_word(j, "0");
+    } else {
+      expression(j, "long");
+    }
+    if (take(j, ",")) {
+      /* Nanoseconds are less than a turn. */
+      write_word(j, "+ 0 *");
+      expression(j, "int");
+    }
+    expect(j, ")");
+    write_word(j, ")");
+    return 1;
+  }
+  if ((all || !strcmp(name, "notify")) && after(j, ")") && take(j, "(")) {
+    expect(j, ")");
+    wrap(j, start, monitor_call(j, "wake"), all ? ",true)" : ",false)");
+    return 1;
+  }
+  return 0;
+}
+
+static int own_monitor_call(Java *j) {
+  const char *name = j->l.token.kind == TOK_NAME ? j->l.token.text : "";
+  return j->descriptor && after(j, "(") &&
+         (!strcmp(name, "wait") || !strcmp(name, "notify") ||
+          !strcmp(name, "notifyAll")) &&
+         !find_member(j, own_kind(j, j->descriptor), name, 1);
+}
+
 /* Whether a call without a receiver names a method of java.lang.Object that the class
  * does not have itself. */
 static int own_object_call(Java *j) {
@@ -96,8 +132,32 @@ static int own_object_call(Java *j) {
          !find_member(j, own_kind(j, class), j->l.token.text, 1);
 }
 
-/* super.toString(), super.hashCode() or super.equals(x) where no base class has such a
- * method of its own: what java.lang.Object does. Returns the kind of the result. */
+static const char copy_support[] =
+    "function $copyObject(x:any,kind:any):any{if(x['[[java:java.lang.Cloneable]]']!=="
+    "true)throw new Error('CloneNotSupportedException: '+kind(x).getName());return "
+    "Object.assign(Object.create(Object.getPrototypeOf(x)),x);} ";
+
+/* Whether clone() on an object of KIND is the one of java.lang.Object, which a class
+ * can call for its own objects. */
+static int copied_object(Java *j, const char *kind) {
+  Name *class = class_of(j, kind);
+  return class && !class->prefix && !class->is_interface && !class->is_enum &&
+         kind[strlen(kind) - 1] != ']' && !find_member(j, kind, "clone", 1);
+}
+
+/* Calls clone() of java.lang.Object for the value from START on. */
+static const char *copy_object(Java *j, size_t start) {
+  expect(j, "(");
+  expect(j, ")");
+  j->copies = 1;
+  class_object(j, "String");
+  wrap(j, start, "$copyObject(", ", $getClass)");
+  return "Object";
+}
+
+/* super.toString(), super.hashCode(), super.equals(x) or super.clone() where no base
+ * class has such a method of its own: what java.lang.Object does. Returns the kind of
+ * the result. */
 static const char *super_object_call(Java *j, size_t start) {
   Name *class = j->descriptor, *base = NULL;
   Lexer look = j->l;
@@ -106,8 +166,9 @@ static const char *super_object_call(Java *j, size_t start) {
     return NULL;
   }
   const char *name = look.token.text;
-  int text = token_is(&look, "toString"), hash = token_is(&look, "hashCode"), direct;
-  if (!text && !hash && !token_is(&look, "equals")) {
+  int text = token_is(&look, "toString"), hash = token_is(&look, "hashCode"), direct,
+      copy = token_is(&look, "clone");
+  if (!text && !hash && !copy && !token_is(&look, "equals")) {
     return NULL;
   }
   lex_next(&look);
@@ -127,6 +188,10 @@ static const char *super_object_call(Java *j, size_t start) {
   next(j);
   next(j);
   next(j);
+  if (copy) {
+    write_word(j, "this");
+    return copy_object(j, start);
+  }
   j->plain_texts = 1;
   if (text) {
     write_word(j, "this");
@@ -153,7 +218,8 @@ static void plain_text(Java *j) {
   int direct;
   if (class->is_interface || class->is_enum || class->is_record ||
       (class->base && !class_of(j, class->base)) || throwable_base(j, class, &direct) ||
-      (own && !strncmp(j->original->path, own, strlen(own))) ||
+      (own && !strncmp(j->original->path, own, strlen(own)) &&
+       (class->is_abstract || !strcmp(j->package, "java.lang"))) ||
       find_member(j, own_kind(j, class), "toString", 1)) {
     return;
   }
@@ -216,8 +282,7 @@ static const char *system_call(Java *j) {
       if (values[i][1]) {
         j->system |= 2;
       }
-      write_word(j, values[i][1] ? values[i][1] : native_call(j, "exit"));
-      write_word(j, "(");
+      write_word(j, values[i][1] ? format(j, "%s(", values[i][1]) : exit_call(j));
       int given = 1;
       expression(j, values[i][1] ? "String" : "int");
       for (; take(j, ","); given++) {

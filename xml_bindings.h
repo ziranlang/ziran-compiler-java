@@ -170,6 +170,7 @@ static void xml_prepare(Java *j) {
     wrap(j, 0, xml_metadata_support, "");
   }
   if (j->xml_dom || j->xml_sax) {
-    j->xml_stax_io = j->xml_stax = j->redirect = 1;
+    j->streams |= STREAM_VIEWS | STREAM_OCTETS;
+    j->xml_stax_io = j->xml_stax = 1;
   }
 }

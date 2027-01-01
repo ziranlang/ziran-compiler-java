@@ -1,66 +1,10 @@
-/* Java binary streams operate on unsigned octets, while array elements
- * are signed bytes. Readers use UTF-16 code units throughout. */
-static const char *stream_type(const char *owner) {
-  if (strncmp(owner, "java.io.", 8)) {
-    return NULL;
-  }
-  const char *simple = owner + 8;
-  static const char *inputs[] = {"LineNumberInputStream",
-                                 "StringBufferInputStream",
-                                 "PipedInputStream",
-                                 "PipedReader",
-                                 "ByteArrayInputStream",
-                                 "StringReader",
-                                 "CharArrayReader",
-                                 "BufferedReader",
-                                 "InputStreamReader",
-                                 "BufferedInputStream",
-                                 "LineNumberReader",
-                                 "PushbackInputStream",
-                                 "PushbackReader",
-                                 "SequenceInputStream",
-                                 "DataInputStream",
-                                 "InputStream",
-                                 "Reader",
-                                 "FilterReader",
-                                 "FilterInputStream",
-                                 "DataInput",
-                                 NULL};
-  for (int i = 0; inputs[i]; i++) {
-    if (!strcmp(simple, inputs[i])) {
-      return "$JavaInput";
-    }
-  }
-  static const char *outputs[] = {"PipedOutputStream",
-                                  "PipedWriter",
-                                  "ByteArrayOutputStream",
-                                  "StringWriter",
-                                  "CharArrayWriter",
-                                  "BufferedWriter",
-                                  "OutputStreamWriter",
-                                  "FilterWriter",
-                                  "BufferedOutputStream",
-                                  "FilterOutputStream",
-                                  "PrintStream",
-                                  "PrintWriter",
-                                  "DataOutputStream",
-                                  "OutputStream",
-                                  "Writer",
-                                  "DataOutput",
-                                  NULL};
-  for (int i = 0; outputs[i]; i++) {
-    if (!strcmp(simple, outputs[i])) {
-      return "$JavaOutput";
-    }
-  }
-  return NULL;
-}
+/* ---- Streams of java.io in the helpers of other packages ----
+ * The streams themselves are Java classes in library/. */
 
-/* The interfaces that streams, builders and library classes have in common. */
-static int stream_interface(const char *name) {
-  static const char *const names[] = {"Appendable",        "java.lang.Appendable",
-                                      "Readable",          "java.lang.Readable",
-                                      "java.io.Closeable", "java.io.Flushable"};
+/* The interfaces that texts and builders have in common. */
+static int loose_type(const char *name) {
+  static const char *const names[] = {"Appendable", "java.lang.Appendable", "Readable",
+                                      "java.lang.Readable"};
   for (size_t i = 0; i < sizeof names / sizeof *names; i++) {
     if (!strcmp(name, names[i])) {
       return 1;
@@ -69,211 +13,33 @@ static int stream_interface(const char *name) {
   return 0;
 }
 
-/* A reader or writer over bytes: the name of its charset without punctuation. */
-#define CHARSET_METHODS                                                                \
-  "charset(v:any):string{const name=v===undefined?'UTF-8':typeof v==='string'?v:"      \
-  "v.name();const s=name.toUpperCase().replace(/[^A-Z0-9]/g,'');const "                \
-  "known=s==='LATIN1'?'ISO88591':s==='ASCII'?'USASCII':s;if(known!=='UTF8'&&known!=="  \
-  "'ISO88591'&&known!=='USASCII'&&known!=='UTF16'&&known!=='UTF16BE'&&known!=="        \
-  "'UTF16LE')throw new Error('UnsupportedEncodingException: '+name);return known;} "   \
-  "getEncoding():any{return this.closed?null:this.set==='ISO88591'?'ISO8859_1':this."  \
-  "set==='USASCII'?'ASCII':this.set==='UTF8'?'UTF8':'UTF-16';} "
+/* A view of a stream with one method read, write or append for all kinds of arguments.
+ * Its property chars tells readers and writers from streams of bytes, and $java is the
+ * stream itself. */
+static const char stream_view_support[] =
+    "const $views=new WeakMap<any,any>(); "
+    "const $plainInput=(s:any):any=>{if(s===null||s===undefined||s.read)return s;"
+    "let view=$views.get(s);if(!view){view={$java:s,"
+    "chars:!s.available,read:(a?:any,o:number=0,n?:number):number=>a===undefined?"
+    "s.read$$arity0():s.read$$arity3(a,o,n===undefined?a.length:n),"
+    "readLine:():any=>s.readLine(),ready:():boolean=>s.ready(),"
+    "readAllBytes:():any=>s.readAllBytes(),available:():number=>s.available(),"
+    "skip:(n:number):number=>s.skip(n),mark:(n:number):void=>s.mark(n),"
+    "reset:():void=>s.reset(),markSupported:():boolean=>s.markSupported(),"
+    "close:():void=>s.close()};$views.set(s,view);}return view;}; "
+    "const $plainOutput=(d:any):any=>{if(d===null||d===undefined||d.write)return d;"
+    "let view=$views.get(d);if(!view){const chars=!d.write$$arity3;view={$java:d,chars,"
+    "write:(v:any,o:number=0,n?:number)"
+    ":void=>{if(typeof v==='number')d.write$$int(v);else if(typeof v==='string')"
+    "d.write$$String(v);else{const c=n===undefined?v.length:n;if(chars)"
+    "d.write$$char$array$$int$$int(v,o,c);else d.write$$arity3(v,o,c);}},"
+    "append:(v:any,o?:number,n?:number):any=>{if(typeof v==='number')"
+    "d.append$$char(v);else if(o===undefined)d.append$$CharSequence(v);else "
+    "d.append$$arity3(v,o,n);return view;},"
+    "flush:():void=>d.flush(),close:():void=>d.close()};$views.set(d,view);}return "
+    "view;}; ";
 
-static const char input_support[] =
-    "class $JavaInput{ set:string='';octets:number[]=[];at:number=0; " CHARSET_METHODS
-    "octet():number{if(this.at>=this.octets.length){const "
-    "n=Math.min(Math.max(1,this.src.available()),8192);const "
-    "a:number[]=[];a.length=n;const got=this.src.read(a,0,n);if(got<=0)return "
-    "-1;a.length=got;this.octets=a;this.at=0;}return this.octets[this.at++]&255;} "
-    "decode():number{let c=this.octet();if(c<0)return "
-    "-1;if(this.set==='ISO88591')return c;if(this.set==='USASCII')return "
-    "c>127?65533:c; if(this.set!=='UTF8'){const d=this.octet();if(d<0)return "
-    "65533;const "
-    "v=this.set==='UTF16LE'?d*256+c:c*256+d;if(this.set==='UTF16'){this.set=v===65534?'"
-    "UTF16LE':'UTF16BE';if(v===65279||v===65534)return this.decode();}return v;} "
-    "if(c<128)return c;const "
-    "n=c>=194&&c<224?1:c>=224&&c<240?2:c>=240&&c<245?3:0;if(n===0)return 65533; let "
-    "low=c===224?160:c===240?144:128,high=c===244?143:191,v=c&(n===1?31:n===2?15:7); "
-    "for(let i=0;i<n;i++){const "
-    "b=this.octet();if(b<low||b>high){if(b>=0)this.at--;return "
-    "65533;}v=v*64+(b&63);low=128;high=191;} if(v>=55296&&v<57344)return "
-    "65533;if(v<65536)return v;this.pending=56320+((v-65536)&1023);return "
-    "55296+((v-65536)>>10);} "
-    "k:string;chars:boolean;closed:boolean=false;src:any=null;second:any=null;data:any="
-    "null;pos:number=0;end:number=0;limit:number=0;cache:number[]=[];head:number=0;"
-    "saved:number=-1;savedLine:number=0;line:number=0;skipLF:boolean=false;savedLF:"
-    "boolean=false;readLimit:number=0;pending:number=-1; "
-    "pipe:boolean=false;connected:boolean=false;finished:boolean=false;savedPending:"
-    "number=-1; "
-    "connect(peer:any){peer.connect(this);} "
-    "receive(v:number){if(this.closed||this.finished||!this.connected)throw new "
-    "Error('IOException');if(this.end===this.limit)throw new Error('IOException: pipe "
-    "full');this.data[(this.pos+this.end)%this.limit]=this.chars?v&65535:v&255;this."
-    "end++;} "
-    "pipeRead():number{if(!this.connected)throw new "
-    "Error('IOException');if(!this.end){if(this.finished)return -1;throw new "
-    "Error('IOException: pipe empty');}let "
-    "v=this.data[this.pos];this.pos=(this.pos+1)%this.limit;this.end--;return v;} "
-    "readFloat():number{let d=new DataView(new "
-    "ArrayBuffer(4));d.setInt32(0,this.readInt());return d.getFloat32(0);} "
-    "readDouble():number{let d=new DataView(new "
-    "ArrayBuffer(8));d.setInt32(0,this.readInt());d.setInt32(4,this.readInt());return "
-    "d.getFloat64(0);} "
-    "constructor(k:string,...a:any[]){this.k=k;this.chars=k.endsWith('Reader');const "
-    "v=a[0]; "
-    "if(k==='PipedReader'||k==='PipedInputStream'){this.pipe=true;this.data=[];this."
-    "limit=typeof v==='number'?v:a.length===2?a[1]:1024;if(this.limit<=0)throw new "
-    "Error('IllegalArgumentException');if(a.length&&typeof "
-    "v!=='number')this.connect(v);}else "
-    "if(k==='StringBufferInputStream'){this.data=v;this.end=v.length;this.saved=0;"
-    "}else "
-
-    "if(k==='ByteArrayInputStream'||k==='CharArrayReader'||k==='StringReader'){this."
-    "data=v;this.end=v.length;this.saved=0;if(a.length===3){if(k==='CharArrayReader'&&("
-    "a[1]<0||a[1]>v.length||a[2]<0))throw new "
-    "Error('IllegalArgumentException');this.pos=a[1];this.saved=this.pos;const "
-    "end=this.pos+a[2];if(end<this.end)this.end=end;}} "
-    "else if(k==='nullReader'||k==='nullInputStream'){this.data=[];} "
-    "else{this.src=v;if(k==='InputStreamReader')this.set=this.charset(a[1]);else "
-    "if(k==='SequenceInputStream')this.second=a[1];else "
-    "if(this.buffered()||this.pushback()){this.limit=a.length===2?a[1]:this.pushback()?"
-    "1:8192;if(this.limit<=0)throw new Error('IllegalArgumentException');}}} "
-    "buffered():boolean{return "
-    "this.k==='BufferedInputStream'||this.k==='BufferedReader'||this.k==='"
-    "LineNumberReader';} "
-    "pushback():boolean{return "
-    "this.k==='PushbackInputStream'||this.k==='PushbackReader';} "
-    "check(){if(this.closed)throw new Error('IOException');} "
-    "close(){if(this.pipe)this.end=0;if(this.k!=='StringBufferInputStream'&&this.k!=='"
-    "ByteArrayInputStream'&&!this.closed){this.closed=true;if("
-    "this.src!==null)this.src.close();if(this.second!==null)this.second.close();if("
-    "this.k==='SequenceInputStream'){this.src=null;this.second=null;this.closed=false;}"
-    "}} "
-    "markSupported():boolean{return "
-    "this.buffered()||this.k==='StringReader'||this.k==='CharArrayReader'||this.k==='"
-    "ByteArrayInputStream'||((this.k==='LineNumberInputStream'||this.k==='"
-    "DataInputStream')&&this.src.markSupported());} "
-    "mark(n:number){if(this.k==='LineNumberInputStream'){this.savedLine=this.line;this."
-    "savedPending=this.pending;this.src.mark(n);return;}if(this.k==='DataInputStream')"
-    "this.src.mark(n);else "
-    "if(this.markSupported()){if(this.chars)this.check();if(n<0&&this.k!=='"
-    "CharArrayReader'&&this.chars)throw new "
-    "Error('IllegalArgumentException');this.saved=this.buffered()?this.head:this.pos;"
-    "this.readLimit=n;this.savedLine=this.line;this.savedLF=this.skipLF;}else "
-    "if(this.chars)throw new Error('IOException');} "
-    "reset(){this.check();if(this.k==='LineNumberInputStream'){this.src.reset();this."
-    "line=this.savedLine;this.pending=this.savedPending;return;}if(this.k==='"
-    "DataInputStream')this.src.reset();else{if(this."
-    "saved<0)throw new "
-    "Error('IOException');if(this.buffered())this.head=this.saved;else "
-    "this.pos=this.saved;this.line=this.savedLine;this.skipLF=this.savedLF;this."
-    "pending=-1;}} "
-    "available():number{if(this.pipe)return "
-    "this.end;this.check();if(this.k==='LineNumberInputStream')return "
-    "Math.floor(this.src.available()/"
-    "2)+(this.pending<0?0:1);if(this.data!==null)return "
-    "this.end-this.pos;return "
-    "this.cache.length-this.head+(this.src===null?0:this.src.available())+(this."
-    "pending<0?0:1);} "
-    "ready():boolean{this.check();if(this.pipe){if(!this.connected)throw new "
-    "Error('IOException');return this.end>0;}if(this.k==='StringReader')return "
-    "true;if(this.data!==null)return this.pos<this.end;return "
-    "this.pending>=0||this.head<this.cache.length||(this.set===''?this.src.ready():"
-    "this.at<this.octets.length||this.src.available()>0);} "
-    "fill(){let "
-    "keep=0;if(this.saved>=0){keep=this.head-this.saved;if(keep>=this.readLimit){keep="
-    "0;this.saved=-1;}else this.saved=0;} "
-    "this.cache=keep===0?[]:this.cache.slice(this.head-keep);this.head=keep;let "
-    "length=this.limit;if(length<=keep)length=this.readLimit;const "
-    "a:number[]=[];a.length=length-keep;const n=this.src.read(a,0,a.length);for(let "
-    "i=0;i<n;i++)this.cache.push(this.chars?a[i]:a[i]&255);} "
-    "raw():number{this.check();if(this.set!==''&&this.pending<0)return "
-    "this.decode();if(this.pipe)return "
-    "this.pipeRead();if(this.k==='StringBufferInputStream')return "
-    "this.pos>=this.end?-1:this.data.charCodeAt(this.pos++)&255;if(this.pending>=0){"
-    "let "
-    "c=this.pending;this.pending=-1;return c;} "
-    "if(this.data!==null){if(this.pos>=this.end)return -1;const i=this.pos++;return "
-    "this.k==='StringReader'?this.data.charCodeAt(i):this.chars?this.data[i]:this.data["
-    "i]&255;} "
-    "if(this.buffered()&&this.head>=this.cache.length)this.fill();if(this.head<this."
-    "cache.length)return this.cache[this.head++];if(this.buffered())return -1; "
-    "if(this.src===null)return -1;let "
-    "v=this.src.read();if(this.k==='SequenceInputStream'&&v<0){this.src.close();this."
-    "src=this.second;this.second=null;if(this.src!==null)v=this.src.read();}return v;} "
-    "next():number{let "
-    "c=this.raw();if(this.k==='LineNumberInputStream'){if(c===13){let "
-    "look=this.raw();if(look!==10)this.pending=look;c=10;}if(c===10)this.line++;return "
-    "c;}if(this.skipLF){this.skipLF=false;if(c===10)c=this.raw();}if(this.k=="
-    "='LineNumberReader'){if(c===13){this.skipLF=true;c=10;}if(c===10)this.line++;}"
-    "return c;} "
-    "read(a?:any,o:number=0,n?:number):number{this.check();if(a===undefined)return "
-    "this.next();const buf=!Array.isArray(a);const "
-    "length=buf?a.remaining():a.length;let count=n===undefined?length:n; "
-    "if(o<0||count<0||o+count>length)throw new "
-    "Error('IndexOutOfBoundsException');if(this.set!==''&&count>1)count=Math.min(count,"
-    "Math.max(1,this.octets.length-this.at+this.src.available()));if(count===0)return "
-    "this.k==='ByteArrayInputStream'&&this.pos>=this.end?-1:0; "
-    "let "
-    "i=0;for(;i<count;i++){if(i>0&&this.pipe&&!this.end)break;if(i>0&&this.k==='"
-    "SequenceInputStream'&&this.available()==="
-    "0)break;let v=this.next();if(v<0)break;if(buf)a.put(v);else "
-    "a[o+i]=this.chars?v:(v<<24)>>24;}return i===0?-1:i;} "
-    "readNBytes(a:any,o?:number,n?:number):any{if(typeof a==='number'){if(a<0)throw "
-    "new Error('IllegalArgumentException');const b:number[]=[];while(b.length<a){const "
-    "v=this.read();if(v<0)break;b.push((v<<24)>>24);}return b;} "
-    "const offset=o as number,count=n as "
-    "number;if(offset<0||count<0||offset+count>a.length)throw new "
-    "Error('IndexOutOfBoundsException');let i=0;while(i<count){const "
-    "got=this.read(a,offset+i,count-i);if(got<0)break;i+=got;}return i;} "
-    "readAllBytes():number[]{return this.readNBytes(2147483647);} "
-    "skip(n:number):number{this.check();if(this.k==='StringReader'){if(this.pos>=this."
-    "end)return 0;const k=n< "
-    "-this.pos?-this.pos:n>this.end-this.pos?this.end-this.pos:n;this.pos+=k;return "
-    "k;}if(n<0&&this.chars&&this.k!=='CharArrayReader')throw new "
-    "Error('IllegalArgumentException');let i=0;while(i<n&&this.read()>=0)i++;return "
-    "i;} "
-    "skipNBytes(n:number){if(n>0&&this.skip(n)!==n)throw new "
-    "Error('EOFException');}skipBytes(n:number):number{return this.skip(n);} "
-    "unread(v:any,o:number=0,n?:number){this.check();const a=typeof "
-    "v==='number'?[v]:v;const "
-    "count=n===undefined?a.length:n;if(count+this.cache.length-this.head>this.limit)"
-    "throw new Error('IOException');if(o<0||count<0||o+count>a.length)throw new "
-    "Error('IndexOutOfBoundsException');let q:number[]=[];for(let "
-    "i=o;i<o+count;i++)q.push(a[i]&(this.chars?65535:255));for(let "
-    "i=this.head;i<this.cache.length;i++)q.push(this.cache[i]);this.cache=q;this.head="
-    "0;} "
-    "lines():any{const r=this;return {iterator(){let s:any=null;return "
-    "{hasNext(){if(s===null)s=r.readLine();return s!==null;},next(){const "
-    "x=this.hasNext()?s:null;s=null;return x;}};}};} "
-    "readLine():any{let s='';for(;;){let c=this.next();if(c<0){if(s.length===0)return "
-    "null;if(this.k==='LineNumberReader')this.line++;return s;}if(c===10)return "
-    "s;if(c===13){const x=this.raw();if(x!==10)this.pending=x;return "
-    "s;}s+=String.fromCharCode(c);}} "
-    "getLineNumber():number{return this.line;}setLineNumber(v:number){this.line=v;} "
-    "readUnsignedByte():number{const c=this.read();if(c<0)throw new "
-    "Error('EOFException');return c;} "
-    "readByte():number{return "
-    "(this.readUnsignedByte()<<24)>>24;}readBoolean():boolean{return "
-    "this.readUnsignedByte()!==0;} "
-    "readUnsignedShort():number{return "
-    "this.readUnsignedByte()*256+this.readUnsignedByte();}readShort():number{return "
-    "(this.readUnsignedShort()<<16)>>16;}readChar():number{return "
-    "this.readUnsignedShort();}readLong():$LongValue{const high=this.readInt();return "
-    "$longJoin(high,this.readInt()>>>0);}readInt():number{return "
-    "(this.readUnsignedShort()<<16)|this.readUnsignedShort();} "
-    "readFully(a:number[],o:number=0,n:number=a.length){if(this.readNBytes(a,o,n)!==n)"
-    "throw new Error('EOFException');} "
-    "readUTF():string{const n=this.readUnsignedShort();let s='',i=0;while(i<n){let "
-    "c=this.readUnsignedByte();i++;if(c>=128){let "
-    "count=c>=192&&c<224?1:c>=224&&c<240?2:0;if(count===0||i+count>n)throw new "
-    "Error('UTFDataFormatException');c&=count===1?31:15;while(count>0){let "
-    "next=this.readUnsignedByte();if((next&192)!==128)throw new "
-    "Error('UTFDataFormatException');c=(c<<6)|(next&63);count--;i++;}}s+=String."
-    "fromCharCode(c);}return s;} "
-    "transferTo(dst:any):number{let n=0;for(;;){let v=this.read();if(v<0)return "
-    "n;dst.write(v);n++;}}} ";
-static const char output_support[] =
+static const char octet_support[] =
     "function $utfBytes(text:string,modified:boolean):number[]{let "
     "a:number[]=[];for(let i=0;i<text.length;i++){let "
     "c=text.charCodeAt(i);if(!modified&&c>=55296&&c<57344){const "
@@ -287,120 +53,27 @@ static const char output_support[] =
     "n=c>=194&&c<224?1:c>=224&&c<240?2:c>=240&&c<245?3:0;const "
     "min=n===1?128:n===2?2048:65536;c=n===0?65533:c&(n===1?31:n===2?15:7);while(n>0&&i+"
     "1<bytes.length&&(bytes[i+1]&192)===128){c=c*64+(bytes[++i]&63);n--;}if(n!==0||c<"
-    "min||c>1114111||(c>=55296&&c<57344))c=65533;}s+=$builderPoint(c);}return s;} "
-    "function $setText(b:number[],set:string):string{let "
-    "s='',i=0,low=set==='UTF16LE';if(set==='UTF16'&&b.length>1){const "
-    "mark=(b[0]&255)*256+(b[1]&255);low=mark===65534;if(low||mark===65279)i=2;}"
-    "if(!set.startsWith('UTF16')){for(;i<b.length;i++)s+=String.fromCharCode(b[i]<0&&"
-    "set==='USASCII'?65533:b[i]&255);return s;}for(;i<b.length;i+=2)s+=String."
-    "fromCharCode(i+1===b.length?65533:low?(b[i+1]&255)*256+(b[i]&255):(b[i]&255)*256+"
-    "(b[i+1]&255));return s;} "
-    "class $JavaOutput{ to:number=-1;set:string='';hold:string=''; " CHARSET_METHODS
-    "put(more:string){let s=this.hold+more;this.hold='';const "
-    "last=s.charCodeAt(s.length-1);if(last>=55296&&last<56320){this.hold=s.substring(s."
-    "length-1);s=s.substring(0,s.length-1);}if(s.length===0)return; let "
-    "b:number[]=[];if(this.set==='UTF8')b=$utfBytes(s,false);else{const "
-    "wide=this.set.startsWith('UTF16'),limit=this.set==='USASCII'?127:255;if(this.set=="
-    "='UTF16'){b.push(254);b.push(255);this.set='UTF16BE';} for(let "
-    "i=0;i<s.length;i++){const "
-    "c=s.charCodeAt(i);if(!wide){b.push(c>limit?63:c);if(c>=55296&&c<56320&&i+1<s."
-    "length&&(s.charCodeAt(i+1)&64512)===56320)i++;}else "
-    "if(this.set==='UTF16LE'){b.push(c&255);b.push(c>>8);}else{b.push(c>>8);b.push(c&"
-    "255);}}} this.dst.write(b,0,b.length);} "
-    "k:string;dst:any=null;chars:boolean=false;closed:boolean=false;failed:boolean="
-    "false;auto:boolean=false;limit:number=0;count:number=0;bytes:number[]=[];text:$"
-    "Builder=new $Builder(); "
-    "pipe:boolean=false; "
-    "connect(peer:any){if(peer===null)throw new "
-    "Error('NullPointerException');if(this.dst!==null||peer.connected||this.closed||"
-    "peer.closed)throw new Error('IOException');this.dst=peer;peer.connected=true;} "
-    "writeFloat(v:number){let d=new DataView(new "
-    "ArrayBuffer(4));d.setFloat32(0,v);this.writeInt(v!==v?2143289344:d.getInt32(0));} "
-    "writeDouble(v:number){let d=new DataView(new "
-    "ArrayBuffer(8));d.setFloat64(0,v);this.writeInt(v!==v?2146959360:d.getInt32(0));"
-    "this.writeInt(v!==v?0:d.getInt32(4));} "
-    "constructor(k:string,...a:any[]){this.k=k;this.chars=k.endsWith('Writer');if(k==='"
-    "PipedOutputStream'||k==='PipedWriter'){this.pipe=true;if(a.length)this.connect(a["
-    "0]);}else if(k==='"
-    "ByteArrayOutputStream'||k==='CharArrayWriter'||k==='StringWriter'){if(a.length>0&&"
-    "a[0]<0)throw new Error('IllegalArgumentException');}else "
-    "if(a.length>0){this.dst=a[0];if(k==='OutputStreamWriter')this.set=this.charset(a["
-    "1]);if(k==='BufferedWriter'||k==='BufferedOutputStream'){"
-    "this.limit=a.length>1?a[1]:8192;if(this.limit<1)throw new "
-    "Error('IllegalArgumentException');}if(k==='PrintWriter'||k==='PrintStream')this."
-    "auto=a.length>1&&a[1];}} "
-    "printing():boolean{return this.k==='PrintWriter'||this.k==='PrintStream';} "
-    "flushBuffer(){if(this.limit>0&&this.bytes.length>0){this.dst.write(this.bytes,0,"
-    "this.bytes.length);this.bytes=[];}} "
-    "flush(){if(this.pipe){if(this.chars&&this.dst!==null&&(this.closed||this.dst."
-    "closed))throw new "
-    "Error('IOException');return;}if(this.closed){if(this.printing()){this.failed=true;"
-    "return;}throw new "
-    "Error('IOException');}this.flushBuffer();if(this.dst!==null)this.dst.flush();} "
-    "close(){if(this.pipe){if(this.dst!==null)this.dst.finished=true;if(this.chars||"
-    "this.dst!==null)this.closed=true;return;}if(!this.closed&&this.k!=='"
-    "ByteArrayOutputStream'&&this.k!=='StringWriter'"
-    "&&this.k!=='CharArrayWriter'){if(this.hold!==''){this.hold='';this.dst.write([63],"
-    "0,1);}this.flush();this.closed=true;if(this.dst!==null)"
-    "this.dst.close();}} "
-    "checkError():boolean{if(!this.closed)this.flush();return this.failed;} "
-    "unit(n:number){if(this.to>=0){$print(String.fromCharCode(n&127),this.to);return;} "
-    "if(this.closed){if(this.printing()){this.failed=true;return;}throw "
-    "new "
-    "Error('IOException');}if(this.k==='nullOutputStream'||this.k==='nullWriter')"
-    "return;if(this.pipe){if(this.dst===null)throw new "
-    "Error('IOException');this.dst.receive(n);return;} "
-    "if(this.set!==''){this.put(String.fromCharCode(n&65535));return;}const "
-    "v=this.chars?n&65535:(n<<24)>>24;this.count++;if(this.k==='StringWriter')this."
-    "text.append(String.fromCharCode(v));else "
-    "if(this.limit>0){if(this.bytes.length===this.limit)this.flushBuffer();this.bytes."
-    "push(v);if(this.chars&&this.bytes.length===this.limit)this.flushBuffer();} "
-    "else "
-    "if(this.dst!==null){this.dst.write(v);if(this.auto&&this.k==='PrintStream'&&v==="
-    "10)this.dst.flush();}else this.bytes.push(v);} "
-    "write(a:any,o:number=0,n?:number){if(typeof a==='number')this.unit(a);else{let "
-    "length=n===undefined?a.length:n;if(o<0||length<0||o+length>a.length)throw new "
-    "Error('IndexOutOfBoundsException');if(this.to>=0){$print(typeof a==='string'?"
-    "a.substring(o,o+length):$utfText(a.slice(o,o+length)),this.to);return;} "
-    "if(this.set!==''){if(this.closed)throw new "
-    "Error('IOException');if(typeof "
-    "a==='string')this.put(a.substring(o,o+length));else{let s='';for(let "
-    "i=o;i<o+length;i++)s+=String.fromCharCode(a[i]);this.put(s);}return;}if(this."
-    "limit>0&&length>=this.limit){this.flushBuffer();this.dst.write(a,o,length);}else "
-    "for(let "
-    "i=o;i<o+length;i++)this.unit(typeof "
-    "a==='string'?a.charCodeAt(i):a[i]);if(this.auto&&this.k==='PrintStream')this."
-    "flush();}} "
-    "writeBytes(a:any){this.write(a);}writeTo(dst:any){dst.write(this.bytes,0,this."
-    "bytes.length);} "
-    "size():number{return "
-    "this.k==='DataOutputStream'?this.count:this.bytes.length;}reset(){this.bytes=[];"
-    "this.count=0;} "
-    "toByteArray():number[]{return this.bytes.slice();}toCharArray():number[]{return "
-    "this.bytes.slice();}getBuffer():$Builder{return this.text;} "
-    "toString(name?:any):string{const "
-    "set=name===undefined?'UTF8':this.charset(name);if(set!=='UTF8')return "
-    "$setText(this.bytes,set);if(this.k==='StringWriter')return "
-    "this.text.toString();if(this.chars)return $builderText(this.bytes);return "
-    "$utfText(this.bytes);} "
-    "append(v:any,i?:number,j?:number):$JavaOutput{let s=typeof "
-    "v==='number'?String.fromCharCode(v):$builderText(v);if(i!==undefined&&j!=="
-    "undefined){if(i<0||j<i||j>s.length)throw new "
-    "Error('IndexOutOfBoundsException');s=s.substring(i,j);}this.print(s);return "
-    "this;} "
-    "print(v:any){let "
-    "s=$builderText(v);if(this.k==='PrintStream')this.write($utfBytes(s,false));else "
-    "this.write(s);} "
-    "newLine(){this.unit(10);}println(...a:any[]){if(this.to===0)"
-    "$println(a.length===0?'':a[0]);else{if(a.length)this.print(a[0]);this."
-    "newLine();if(this.auto)this.flush();}} "
-    "writeBoolean(v:boolean){this.unit(v?1:0);}writeByte(v:number){this.unit(v);}"
-    "writeShort(v:number){this.unit(v>>8);this.unit(v);}writeChar(v:number){this."
-    "writeShort(v);}writeInt(v:number){this.writeShort(v>>>16);this.writeShort(v);} "
-    "writeLong(v:$LongValue){this.writeInt($longHigh(v));this.writeInt($longLow(v));} "
-    "writeChars(s:string){for(let i=0;i<s.length;i++)this.writeChar(s.charCodeAt(i));} "
-    "writeUTF(s:string){let b=$utfBytes(s,true);if(b.length>65535)throw new "
-    "Error('UTFDataFormatException');this.writeShort(b.length);this.write(b);}} "
-    "let $out=new $JavaOutput('PrintStream',null);$out.to=0; "
-    "const $err=new $JavaOutput('PrintStream',null);$err.to=1; "
-    "function $setOut(stream:$JavaOutput){$out=stream;} ";
+    "min||c>1114111||(c>=55296&&c<57344))c=65533;}s+=$builderPoint(c);}return s;} ";
+
+static int contains(Java *j, const char *text) {
+  Source *normalized = j->normalized;
+  j->normalized = NULL;
+  append(j, "", 1);
+  j->normalized = normalized;
+  j->length--;
+  return strstr(j->buffer, text) != NULL;
+}
+
+/* The names of the classes of java.io that helpers make. */
+static void emit_streams(Java *j) {
+  if (j->serial_rows) {
+    language_import(j, "java/io/ByteArrayInputStream", "$BytesInput");
+    language_import(j, "java/io/CharArrayReader", "$CharsInput");
+  }
+  if (j->image_stream) {
+    language_import(j, "java/io/ModifiedUtf", "$ModifiedUtf");
+  }
+  if (j->streams || contains(j, "$plainInput(") || contains(j, "$plainOutput(")) {
+    wrap(j, 0, stream_view_support, "");
+  }
+}

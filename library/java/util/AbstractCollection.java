@@ -1,8 +1,5 @@
 package java.util;
 
-import java.util.function.Consumer;
-import java.util.function.Predicate;
-
 /** What the collections share. A collection only has to offer an iterator and its size. */
 public abstract class AbstractCollection<E> implements Collection<E> {
   public abstract Iterator<E> iterator();
@@ -73,25 +70,6 @@ public abstract class AbstractCollection<E> implements Collection<E> {
 
   public boolean retainAll(Collection<E> other) {
     return keep(other, true);
-  }
-
-  public boolean removeIf(Predicate<E> test) {
-    boolean changed = false;
-    Iterator<E> each = iterator();
-    while (each.hasNext()) {
-      if (test.test(each.next())) {
-        each.remove();
-        changed = true;
-      }
-    }
-    return changed;
-  }
-
-  public void forEach(Consumer<E> action) {
-    Iterator<E> each = iterator();
-    while (each.hasNext()) {
-      action.accept(each.next());
-    }
   }
 
   public void clear() {

@@ -83,27 +83,64 @@ static const ThrowableType *throwable_constructor(Java *j) {
   return type;
 }
 
+#include "error_bases.h"
+
+static const char *error_base(const char *name) {
+  size_t low = 0, high = sizeof error_bases / sizeof *error_bases,
+         length = strlen(name);
+  while (low < high) {
+    size_t middle = low + (high - low) / 2;
+    int order = strcmp(name, error_bases[middle].name);
+    if (!order) {
+      return error_bases[middle].base;
+    }
+    *(order < 0 ? &high : &low) = order < 0 ? middle : middle + 1;
+  }
+  return !strcmp(name, "Exception") || !strcmp(name, "Error") ? "Throwable"
+         : !strcmp(name, "RuntimeException")                  ? "Exception"
+         : length > 5 && !strcmp(name + length - 5, "Error")  ? "Error"
+                                                              : "RuntimeException";
+}
+
+static int error_extends(const char *name, const char *type) {
+  while (strcmp(name, type) && strcmp(name, "Throwable")) {
+    name = error_base(name);
+  }
+  return !strcmp(name, type);
+}
+
+/* The classes of errors that the catch clauses of this source must tell apart. The
+ * others extend RuntimeException or Error, as their names tell. */
+static void emit_error_bases(Java *j) {
+  Name *kept = NULL;
+  for (size_t i = 0; i < sizeof error_bases / sizeof *error_bases; i++) {
+    const char *name = error_bases[i].name;
+    const char *usual =
+        !strcmp(name + strlen(name) - 5, "Error") ? "Error" : "RuntimeException";
+    for (Name *caught = j->caught_types; caught; caught = caught->next) {
+      if (error_extends(name, caught->name) !=
+          (!strcmp(name, caught->name) || error_extends(usual, caught->name))) {
+        for (; strcmp(name, "Throwable"); name = error_base(name)) {
+          if (!strstr(" RuntimeException Exception Error ", format(j, " %s ", name)) &&
+              !lookup(kept, name)) {
+            declare(j, &kept, name, error_base(name), 0);
+          }
+        }
+        break;
+      }
+    }
+  }
+  const char *table = "RuntimeException:'Exception',Exception:'Throwable',"
+                      "Error:'Throwable'";
+  for (; kept; kept = kept->next) {
+    table = format(j, "%s,%s:'%s'", table, kept->name, kept->type);
+  }
+  wrap(j, 0, format(j, "const $errorBase:{[name:string]:string}={%s}; ", table), "");
+}
+
 /* Java constructors carry a binary class name, C99 bindings throw named
  * records, and generated Error instances carry a simple type as their tag. */
 static const char catch_support[] =
-    "const $errorBase:{[name:string]:string}={"
-    "ArrayIndexOutOfBoundsException:'IndexOutOfBoundsException',"
-    "StringIndexOutOfBoundsException:'IndexOutOfBoundsException',"
-    "NumberFormatException:'IllegalArgumentException',"
-    "IllegalThreadStateException:'IllegalArgumentException',"
-    "PatternSyntaxException:'IllegalArgumentException',"
-    "InputMismatchException:'NoSuchElementException',"
-    "IllegalAccessException:'ReflectiveOperationException',"
-    "NoSuchFieldException:'ReflectiveOperationException',"
-    "NoSuchMethodException:'ReflectiveOperationException',"
-    "ClassNotFoundException:'ReflectiveOperationException',"
-    "InstantiationException:'ReflectiveOperationException',"
-    "InvocationTargetException:'ReflectiveOperationException',"
-    "ReflectiveOperationException:'Exception',InterruptedException:'Exception',"
-    "CloneNotSupportedException:'Exception',IOException:'Exception',"
-    "FileNotFoundException:'IOException',EOFException:'IOException',"
-    "ReflectionException:'Exception',TimeoutException:'Exception',"
-    "RuntimeException:'Exception',Exception:'Throwable',Error:'Throwable'}; "
     "function $javaCatches(e:any,type:string):boolean{"
     "let n:string=typeof e.baseName==='string'?e.baseName:$errorName(e);"
     "while(n!==type){if(n==='Throwable')return false;"
@@ -184,34 +221,6 @@ static const char detail_error_support[] =
     "this.detail[1];}"
     "} ";
 
-static const char stack_frame_support[] =
-    "class $JavaStackFrame {"
-    "  fields:any[]; constructor(...a:any[]){"
-    "    this.fields=a.length===4?[null,null,null,a[0],a[1],a[2],a[3]]:a;"
-    "    if(this.fields[3]===null||this.fields[4]===null)throw new "
-    "Error('NullPointerException');}"
-    "  getClassLoaderName():any{return this.fields[0];}getModuleName():any{return "
-    "this.fields[1];}"
-    "  getModuleVersion():any{return this.fields[2];}getClassName():string{return "
-    "this.fields[3];}"
-    "  getMethodName():string{return this.fields[4];}getFileName():any{return "
-    "this.fields[5];}"
-    "  getLineNumber():number{return this.fields[6];}isNativeMethod():boolean{return "
-    "this.fields[6]===-2;}"
-    "  equals(other:any):boolean{if(!(other instanceof $JavaStackFrame))return false;"
-    "    for(let i=0;i<7;i++)if(this.fields[i]!==other.fields[i])return false;return "
-    "true;}"
-    "  hashCode():number{const order=[3,4,0,1,2,5,6];let h=0;"
-    "    for(let i=0;i<7;i++)h=(31*h+$objectHash(this.fields[order[i]]))|0;return h;}"
-    "  toString():string{const a=this.fields;let s='';"
-    "    if(a[0]!==null&&a[0]!=='')s=a[0]+'/';"
-    "    if(a[1]!==null&&a[1]!==''){s+=a[1];if(a[2]!==null&&a[2]!=='')s+='@'+a[2];}"
-    "    if(s!=='')s+='/';s+=a[3]+'.'+a[4]+'(';"
-    "    if(this.isNativeMethod())s+='Native Method';else if(a[5]===null)s+='Unknown "
-    "Source';"
-    "    else {s+=a[5];if(a[6]>=0)s+=':'+a[6];}return s+')';}"
-    "} ";
-
 static void construct_throwable(Java *j, const ThrowableType *type) {
   j->throwables = 1;
   const char *binary = sdk_type_info(j, type->name)->binary;
@@ -258,4 +267,13 @@ static void construct_throwable(Java *j, const ThrowableType *type) {
          : signature == 2 ? ",null,false)"
                           : ")");
   }
+}
+
+/* The test whether ERROR is of the class of errors with the simple name TYPE. */
+static const char *error_test(Java *j, const char *error, const char *type) {
+  j->typed_catches = 1;
+  if (!lookup(j->caught_types, type)) {
+    declare(j, &j->caught_types, type, NULL, 0);
+  }
+  return format(j, "$javaCatches(%s, '%s')", error, type);
 }

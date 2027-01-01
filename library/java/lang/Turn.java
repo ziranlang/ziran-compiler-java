@@ -354,8 +354,7 @@ public final class Turn {
     if (handler != null) {
       handler.uncaughtException(thread, error);
     } else {
-      System.err.print("Exception in thread \"" + thread.getName() + "\" ");
-      error.printStackTrace();
+      ErrorOutput.write("Exception in thread \"" + thread.getName() + "\" " + ErrorTrace.text(error));
     }
   }
 

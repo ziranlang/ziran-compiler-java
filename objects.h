@@ -114,4 +114,6 @@ static const char objects_support[] =
     "result=op==='requireNonNullElse'?y:y.get();if(result===null)throw new "
     "Error('NullPointerException');return result;} "
     "if(op==='checkIndex'?x<0||x>=y:op==='checkFromToIndex'?x<0||x>y||y>z:x<0||y<0||x>"
-    "z-y)throw new Error('IndexOutOfBoundsException');return x;} ";
+    "z-y)throw new Error('IndexOutOfBoundsException: '+(op==='checkIndex'?'Index '+x:"
+    "'Range ['+x+', '+(op==='checkFromToIndex'?'':x+' + ')+y+')')+' out of bounds for "
+    "length '+(op==='checkIndex'?y:z));return x;} ";

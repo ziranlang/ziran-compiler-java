@@ -34,8 +34,20 @@ static int primitive_kind(const char *kind) {
 
 /* Whether KIND is a type of its own and not a variable, which can stand for others. */
 static int known_type(Java *j, const char *kind) {
+  kind = piece(j, kind, strcspn(kind, "["));
   return primitive_kind(kind) || !strcmp(kind, "String") || class_of(j, kind) ||
          function_name(kind);
+}
+
+/* Whether two spellings, perhaps of different sources, name one class. */
+static int same_class(Java *j, const char *left, const char *right) {
+  if (left[strlen(left) - 1] == ']' || right[strlen(right) - 1] == ']') {
+    return 0;
+  }
+  const Name *a = class_of(j, left), *b = class_of(j, right);
+  return a && b &&
+         (a == b || (a->home && b->home && a->home->l.source == b->home->l.source &&
+                     !strcmp(a->name, b->name)));
 }
 
 /* Whether two methods of one name have the same parameters, as far as their types tell.
@@ -47,7 +59,7 @@ static int overrides(Java *j, Name *a, Name *b) {
   for (a = a->arguments, b = b->arguments; a && b; a = a->next, b = b->next) {
     size_t n = strcspn(a->type, "<"), m = strcspn(b->type, "<");
     const char *left = piece(j, a->type, n), *right = piece(j, b->type, m);
-    if (!strcmp(left, right)) {
+    if (!strcmp(left, right) || same_class(j, left, right)) {
       continue;
     }
     if (known_type(j, left) && known_type(j, right)) {
@@ -102,6 +114,10 @@ static const char *method_storage(Java *j, const Name *class, const char *name) 
   return format(j, "%s$of$%s", name, class->name);
 }
 
+static int crosses_library(Java *j, Name *method);
+static const char *given_entry(Java *j, const char *kind);
+static const char *taken_entry(Java *j, const char *kind);
+
 /* The property that holds a method: the one of the method that it overrides. */
 static const char *method_slot(Java *j, Name *class, Name *method) {
   Name *known = method->original ? method->original : method;
@@ -126,7 +142,9 @@ static const char *method_slot(Java *j, Name *class, Name *method) {
       }
       const char *other = member_slot(j, found, 1);
       if (overrides(j, found, own) && !found->is_private) {
-        if (!class->is_interface && shares_property(j, all, own, other)) {
+        if (!class->is_interface &&
+            (shares_property(j, all, own, other) ||
+             (found->declaring->prefix && crosses_library(j, found)))) {
           known->reached = other;
           return known->slot = method_storage(j, class, slot);
         }
@@ -231,8 +249,18 @@ static void library_overloads(Java *j) {
       for (; p && (!last || p->next); p = p->next) {
         tests = format(j, "%s%s", tests, argument_test(j, p->type, index++));
       }
-      write_word(
-          j, format(j, "if (%s) return (this as any).%s(...$a);", tests, own->slot));
+      const char *values = "...$a", *given = given_entry(j, own->type);
+      if (!own->variadic && crosses_library(j, own)) {
+        values = "";
+        index = 0;
+        for (p = own->arguments; p; p = p->next, index++) {
+          const char *taken = taken_entry(j, p->type);
+          values = format(j, "%s%s%s$a[%d]%s", values, index ? "," : "",
+                          taken ? taken : "", index, taken ? ")" : "");
+        }
+      }
+      write_word(j, format(j, "if (%s) return %s(this as any).%s(%s)%s;", tests,
+                           given ? given : "", own->slot, values, given ? ")" : ""));
     }
     Name *inherited = class->base
                           ? find_member(j, seen_kind(j, class, class->base), m->name, 1)

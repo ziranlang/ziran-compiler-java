@@ -1,8 +1,8 @@
 /* Classes sharing a message contract still carry their exact binary name.
  * Constructor arities are checked before emitting the call. */
-typedef struct {
+struct IoErrorType {
   const char *name, *family, *arities;
-} IoErrorType;
+};
 
 static const IoErrorType *io_error_type(const char *name) {
   static const IoErrorType types[] = {

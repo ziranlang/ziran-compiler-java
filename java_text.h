@@ -159,50 +159,80 @@ static const char *java_text_method(Java *j, size_t start, const char *name,
                                         : "String";
   }
 
+  /* The first ones are functions of texts.ts, and a CharSequence has only the last. */
+  enum { DIRECT = 25, SEQUENCE = 3 };
+
   static const struct {
     const char *name, *type;
-  } ops[] = {{"isEmpty", "boolean"},
-             {"chars", "java.util.stream.IntStream"},
-             {"codePoints", "java.util.stream.IntStream"},
-             {"lines", "java.util.stream.Stream"},
-             {"codePointAt", "int"},
-             {"codePointBefore", "int"},
-             {"codePointCount", "int"},
-             {"offsetByCodePoints", "int"},
-             {"equals", "boolean"},
+  } ops[] = {{"equals", "boolean"},
              {"equalsIgnoreCase", "boolean"},
              {"contentEquals", "boolean"},
              {"compareTo", "int"},
              {"compareToIgnoreCase", "int"},
              {"contains", "boolean"},
-             {"isBlank", "boolean"},
+             {"startsWith", "boolean"},
+             {"endsWith", "boolean"},
+             {"indexOf", "int"},
+             {"lastIndexOf", "int"},
+             {"replace", "String"},
+             {"substring", "String"},
+             {"concat", "String"},
+             {"repeat", "String"},
+             {"toCharArray", "char[]"},
+             {"hashCode", "int"},
+             {"trim", "String"},
              {"strip", "String"},
              {"stripLeading", "String"},
              {"stripTrailing", "String"},
-             {"trim", "String"},
-             {"toCharArray", "char[]"},
-             {"getChars", "void"},
-             {"getBytes", "byte[]"},
+             {"isBlank", "boolean"},
              {"toUpperCase", "String"},
              {"toLowerCase", "String"},
+             {"isEmpty", "boolean"},
+             {"subSequence", "CharSequence"},
+             {"codePointAt", "int"},
+             {"codePointBefore", "int"},
+             {"codePointCount", "int"},
+             {"offsetByCodePoints", "int"},
+             {"getChars", "void"},
+             {"getBytes", "byte[]"},
              {"regionMatches", "boolean"},
-             {"hashCode", "int"},
-             {"replace", "String"},
-             {"indexOf", "int"},
-             {"lastIndexOf", "int"},
              {"indent", "String"},
              {"stripIndent", "String"},
              {"translateEscapes", "String"},
              {"transform", ""},
              {"intern", "String"},
-             {NULL, NULL}};
+             {"lines", "java.util.stream.Stream"},
+             {"isEmpty", "boolean"},
+             {"chars", "java.util.stream.IntStream"},
+             {"codePoints", "java.util.stream.IntStream"}};
 
-  int i = 0;
-  while (ops[i].name && strcmp(ops[i].name, name)) {
+  const int count = sizeof ops / sizeof *ops;
+
+  int i = sequence ? count - SEQUENCE : 0;
+  while (i < count && strcmp(ops[i].name, name)) {
     i++;
   }
-  if (!ops[i].name || (sequence && i > 2)) {
+  if (i == count || !token_is(&j->l, "(")) {
     return NULL;
+  }
+  if (i < DIRECT) {
+    next(j);
+    if (!strcmp(name, "isEmpty")) {
+      expect(j, ")");
+      wrap(j, start, "(", ".length === 0)");
+      return ops[i].type;
+    }
+    while (!token_is(&j->l, ")")) {
+      write_word(j, ",");
+      expression(j, NULL);
+      take(j, ",");
+    }
+    expect(j, ")");
+    if (!lookup(j->texts, name)) {
+      declare(j, &j->texts, name, NULL, 0);
+    }
+    wrap(j, start, format(j, "$text_%s(", name), ")");
+    return ops[i].type;
   }
   j->java_text = j->builders = j->pipelines = 1;
   wrap(j, start, format(j, "$stringOp('%s',", name), "");

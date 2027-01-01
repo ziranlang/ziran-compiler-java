@@ -4,7 +4,7 @@ class ChainEntries<K, V> extends MapEntries<K, V> implements SequencedSet<Map.En
   final SequencedMap<K, V> chain;
 
   ChainEntries(SequencedMap<K, V> chain) {
-    super((AbstractMap<K, V>) chain);
+    super((EntryMap<K, V>) chain);
     this.chain = chain;
   }
 

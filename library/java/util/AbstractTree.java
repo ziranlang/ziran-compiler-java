@@ -4,7 +4,7 @@ import java.util.Comparator;
 import java.util.NoSuchElementException;
 
 /** What a TreeMap and its parts share: they only differ in the entries that they show. */
-abstract class AbstractTree<K, V> extends AbstractMap<K, V> implements NavigableMap<K, V> {
+abstract class AbstractTree<K, V> extends EntryMap<K, V> implements NavigableMap<K, V> {
   /** The nearest entry before or after KEY, or the one of KEY itself. */
   abstract TreeEntry<K, V> near(Object key, boolean before, boolean itself);
 

@@ -1,7 +1,7 @@
 package java.util;
 
 /** A map that a library keeps. What a program changes in it is changed in the library. */
-class LibraryMap<K, V> extends AbstractMap<K, V> {
+class LibraryMap<K, V> extends EntryMap<K, V> {
   LibraryStore store;
 
   MapEntry<K, V> find(Object key) {

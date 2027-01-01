@@ -49,23 +49,34 @@ static const Name *library_reads_any(Java *j) {
   return NULL;
 }
 
-/* The file of a class of java.math or java.util, or of a package in it; nested classes
- * have none. */
-static const char *library_file(Java *j, const char *name) {
-  if (!strncmp(name, "java.math.", 10) && !strchr(name + 10, '.')) {
-    return library_path(j, format(j, "java/math/%s", name + 10));
+/* Whether NAME is in a package that always comes from library/. */
+static int shipped_package(const char *name) {
+  static const char *const packages[] = {"java.math.", "java.io.", "java.nio.",
+                                         "java.util.zip.", "java.util.jar."};
+  for (size_t i = 0; i < sizeof packages / sizeof *packages; i++) {
+    if (!strncmp(name, packages[i], strlen(packages[i]))) {
+      return 1;
+    }
   }
-  if (strncmp(name, "java.util.", 10) ||
+  return 0;
+}
+
+/* The file of a class of java.util or a package in it, or of one of the packages above;
+ * nested classes have none. */
+static const char *library_file(Java *j, const char *name) {
+  if (!strncmp(name, "java.nio.", 9) && library_class(j, name)) {
+    return NULL; /* The buffers of a library that the program uses. */
+  }
+  if ((!shipped_package(name) && strncmp(name, "java.util.", 10)) ||
       (!strcmp(name, "java.util.Date") && jdk_dates(j))) {
     return NULL;
   }
-  const char *path = "java/util";
-  for (const char *part = name + 9; part; part = strchr(part + 1, '.')) {
-    size_t length = strcspn(part + 1, ".");
-    if (part[length + 1] && part[1] >= 'A' && part[1] <= 'Z') {
+  char *path = source_text(j->l.source->arena, name, strlen(name));
+  for (char *part = path, *dot; (dot = strchr(part, '.')); part = dot + 1) {
+    if (*part >= 'A' && *part <= 'Z') {
       return NULL;
     }
-    path = format(j, "%s/%.*s", path, (int)length, part + 1);
+    *dot = '/';
   }
   return library_path(j, path);
 }
@@ -164,7 +175,7 @@ static int uses_library(Java *j) {
  * JDK, because it is no collection. */
 static int always_shipped(const char *name) {
   static const char *const kinds[] = {"Queue", "Deque", "Map", "Set", "List"};
-  if (!strncmp(name, "java.math.", 10)) {
+  if (shipped_package(name)) {
     return 1;
   }
   const char *simple = strrchr(name, '.') + 1;
@@ -189,7 +200,8 @@ static const char *shipped_class(Java *j, const char *name) {
 static const char *language_class(Java *j, const char *simple) {
   int shipped = !strcmp(simple, "Enum") || !strcmp(simple, "Thread") ||
                 !strcmp(simple, "ThreadLocal") || !strcmp(simple, "Runtime") ||
-                !strcmp(simple, "AutoCloseable") ||
+                !strcmp(simple, "AutoCloseable") || !strcmp(simple, "Cloneable") ||
+                !strcmp(simple, "StackTraceElement") ||
                 (!strcmp(simple, "Iterable") && uses_library(j));
   return shipped ? library_path(j, format(j, "java/lang/%s", simple)) : NULL;
 }

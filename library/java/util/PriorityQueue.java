@@ -1,10 +1,9 @@
 package java.util;
 
 import java.util.Comparator;
-import java.util.NoSuchElementException;
 
 /** A heap in an array. It sifts like the JDK, so equal elements leave in the same order. */
-public class PriorityQueue<E> extends AbstractCollection<E> implements Queue<E> {
+public class PriorityQueue<E> extends AbstractQueue<E> {
   Object[] items = new Object[11];
   int count;
   final Comparator<Object> order;
@@ -69,10 +68,6 @@ public class PriorityQueue<E> extends AbstractCollection<E> implements Queue<E> 
     return count;
   }
 
-  public boolean add(E value) {
-    return offer(value);
-  }
-
   public boolean offer(E value) {
     if (value == null) throw new NullPointerException();
     if (count == items.length) {
@@ -89,11 +84,6 @@ public class PriorityQueue<E> extends AbstractCollection<E> implements Queue<E> 
     return count == 0 ? null : (E) items[0];
   }
 
-  public E element() {
-    if (count == 0) throw new NoSuchElementException();
-    return peek();
-  }
-
   public E poll() {
     if (count == 0) return null;
     E value = (E) items[0];
@@ -102,11 +92,6 @@ public class PriorityQueue<E> extends AbstractCollection<E> implements Queue<E> 
     items[count] = null;
     if (count > 0) down(0, moved);
     return value;
-  }
-
-  public E remove() {
-    if (count == 0) throw new NoSuchElementException();
-    return poll();
   }
 
   public boolean remove(Object value) {

@@ -48,7 +48,9 @@ static const char *throwable_named(Java *j, const char *kind) {
                      : import && import->type ? import->type
                                               : format(j, "java.lang.%s", kind);
   const Name *class = class_of(j, kind);
-  return (!class || class == import) && throwable_type(full) ? full : NULL;
+  return (!class || class == import) && (throwable_type(full) || io_error_type(full))
+             ? full
+             : NULL;
 }
 
 /* The simple name of the JDK exception that CLASS extends, directly or not. */
@@ -123,8 +125,7 @@ static const char *caught_test(Java *j, const char *error, const char *name) {
   const Name *library = class ? class : class_of(j, name);
   name = library && library->prefix ? library->name : name;
   const char *simple = strrchr(name, '.');
-  j->typed_catches = 1;
-  return format(j, "$javaCatches(%s, '%s')", error, simple ? simple + 1 : name);
+  return error_test(j, error, simple ? simple + 1 : name);
 }
 
 static void catch_clauses(Java *j) {
@@ -165,31 +166,22 @@ static void catch_clauses(Java *j) {
 }
 
 /* What java.lang.Throwable keeps beside the message, for errors of every form. */
-static const char error_member_support[] =
+static const char suppressed_support[] =
     "const $errorMore=(e:any):any[]=>{if(e.suppressedErrors===undefined)"
     "e.suppressedErrors=[];return e.suppressedErrors;}; "
-    "const $errorSuppressed=(e:any):any=>$errorMore(e).slice(); "
     "const $errorSuppress=(e:any,x:any):void=>{"
     "if(x===null)throw new Error('NullPointerException');"
-    "if(e===x)throw new Error('IllegalArgumentException');$errorMore(e).push(x);}; "
+    "if(e===x)throw new Error('IllegalArgumentException');$errorMore(e).push(x);}; ";
+
+static const char error_member_support[] =
+    "const $errorSuppressed=(e:any):any=>$errorMore(e).slice(); "
     "const $errorInit=(e:any,c:any):any=>{"
     "if(typeof e.initCause==='function')return e.initCause(c);"
     "if(c===e)throw new Error('IllegalArgumentException');"
     "if(e.causeInitialized||$errorCause(e)!==null)"
     "throw new Error('IllegalStateException');"
     "e.cause=c;e.causeInitialized=true;return e;}; "
-    "const $errorPrint=(e:any,out:any):void=>{out.println($errorText(e));}; "
-    "const $errorFill=(e:any):any=>e; "
-    "const $errorSetFrames=(e:any,frames:any):void=>{e.stackFrames=frames.slice();}; "
-    /* The engine writes '    at name (file:line)'. */
-    "const $errorFrames=(e:any):any=>{if(e.stackFrames)return e.stackFrames.slice();"
-    "const out:any[]=[];for(const row of String(e.stack||'').split('\\n')){"
-    "const at=row.trim(),open=at.lastIndexOf(' (');"
-    "if(!at.startsWith('at ')||open<0)continue;"
-    "const where=at.substring(open+2,at.length-1),colon=where.lastIndexOf(':'),"
-    "file=colon<0?where:where.substring(0,colon),name=at.substring(3,open);"
-    "out.push(new $JavaStackFrame(file,name.substring(name.lastIndexOf('.')+1),"
-    "file+'.java',colon<0?-1:Number(where.substring(colon+1))));}return out;}; ";
+    "const $errorFill=(e:any):any=>e; ";
 
 /* Whether KIND is an exception: one of the JDK, the program or a library. */
 static int error_kind(Java *j, const char *kind) {
@@ -205,22 +197,24 @@ static int error_kind(Java *j, const char *kind) {
 
 /* A method of java.lang.Throwable, for an error written since START. */
 static const char *caught_member(Java *j, size_t start, const char *name) {
+  enum { MESSAGE, MEMBERS, FRAMES };
+
   static const struct {
     const char *name, *before, *after, *result;
-    int arguments, more;
-  } methods[] = {
-      {"getMessage", "$errorMessage(", ")", "String", 0, 0},
-      {"getLocalizedMessage", "$errorMessage(", ")", "String", 0, 0},
-      {"toString", "$errorText(", ")", "String", 0, 0},
-      {"getCause", "$errorCause(", ")", "Throwable", 0, 0},
-      {"printStackTrace", "$print($errorText(", ")+'\\n',1)", "void", 0, 0},
-      {"printStackTrace", "$errorPrint(", ")", "void", 1, 1},
-      {"initCause", "$errorInit(", ")", "Throwable", 1, 1},
-      {"addSuppressed", "$errorSuppress(", ")", "void", 1, 1},
-      {"getSuppressed", "$errorSuppressed(", ")", "Throwable[]", 0, 1},
-      {"fillInStackTrace", "$errorFill(", ")", "Throwable", 0, 1},
-      {"getStackTrace", "$errorFrames(", ")", "java.lang.StackTraceElement[]", 0, 2},
-      {"setStackTrace", "$errorSetFrames(", ")", "void", 1, 2}};
+    int arguments, needs;
+  } methods[] = {{"getMessage", "$errorMessage(", ")", "String", 0, MESSAGE},
+                 {"getLocalizedMessage", "$errorMessage(", ")", "String", 0, MESSAGE},
+                 {"toString", "$errorText(", ")", "String", 0, MESSAGE},
+                 {"getCause", "$errorCause(", ")", "Throwable", 0, MESSAGE},
+                 {"printStackTrace", "$ErrorTrace.show(", ")", "void", 0, FRAMES},
+                 {"printStackTrace", "$ErrorTrace.text(", ")", "void", 1, FRAMES},
+                 {"initCause", "$errorInit(", ")", "Throwable", 1, MEMBERS},
+                 {"addSuppressed", "$errorSuppress(", ")", "void", 1, MEMBERS},
+                 {"getSuppressed", "$errorSuppressed(", ")", "Throwable[]", 0, MEMBERS},
+                 {"fillInStackTrace", "$errorFill(", ")", "Throwable", 0, MEMBERS},
+                 {"getStackTrace", "$ErrorTrace.of(", ")",
+                  "java.lang.StackTraceElement[]", 0, FRAMES},
+                 {"setStackTrace", "$ErrorTrace.set(", ")", "void", 1, FRAMES}};
 
   for (size_t i = 0; i < sizeof methods / sizeof *methods; i++) {
     if (strcmp(name, methods[i].name) || !token_is(&j->l, "(") ||
@@ -229,10 +223,17 @@ static const char *caught_member(Java *j, size_t start, const char *name) {
     }
     next(j);
     j->error_text = 1;
-    j->console |= !strcmp(name, "printStackTrace") && !methods[i].arguments;
-    j->error_members |= methods[i].more != 0;
-    if (methods[i].more) {
-      j->stack_frames = j->objects = 1;
+    j->error_members |= methods[i].needs == MEMBERS;
+    j->shows_frames |= methods[i].needs == FRAMES;
+    if (methods[i].arguments && !strcmp(name, "printStackTrace")) {
+      /* The stream or the writer prints the text, after the error is known. */
+      wrap(j, start,
+           "((e: any, out: any): void => out.print$$String($ErrorTrace.text(e)))(",
+           ",");
+      operation(j, 2);
+      expect(j, ")");
+      write_word(j, ")");
+      return "void";
     }
     if (methods[i].arguments) {
       write_word(j, ",");

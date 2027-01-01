@@ -3,7 +3,7 @@ package java.util;
 import java.util.NoSuchElementException;
 
 /** The names that a deque has twice. */
-abstract class AbstractDeque<E> extends AbstractCollection<E> implements Deque<E> {
+abstract class AbstractDeque<E> extends AbstractQueue<E> implements Deque<E> {
   public boolean add(E value) {
     addLast(value);
     return true;

@@ -51,7 +51,8 @@ static const char *xml_transform_call(Java *j) {
   while (j->l.token.start < look.token.start) {
     next(j);
   }
-  j->xml_transform = j->xml_dom = j->redirect = 1;
+  j->streams |= STREAM_VIEWS | STREAM_OCTETS;
+  j->xml_transform = j->xml_dom = 1;
   write_word(j, "new $TransformFactory");
   arguments(j);
   return owner;
@@ -61,20 +62,23 @@ static const char xml_transform_support[] =
     "class $StreamSource { "
     "input:any=null;reader:any=null;system:any=null;pub:any=null; "
     "constructor(x:any=null,s:any=null){this.system=s;if(typeof "
-    "x==='string')this.system=x;else if(x!==null){if(x.chars)this.reader=x;else "
+    "x==='string')this.system=x;else if(x!==null){if(!x.available)this.reader=x;else "
     "this.input=x;}} "
     "getInputStream():any{return this.input;}setInputStream(x:any){this.input=x;} "
     "getReader():any{return this.reader;}setReader(x:any){this.reader=x;} "
     "getPublicId():any{return this.pub;}setPublicId(x:any){this.pub=x;} "
     "getSystemId():any{return this.system;}setSystemId(x:any){this.system=x;} "
     "isEmpty():boolean{return "
-    "this.system===null&&this.pub===null&&(this.input===null||this.input.available()==="
-    "0)&&(this.reader===null||this.reader.pos>=this.reader.end);} "
+    "this.system===null&&this.pub===null&&this.ended();} "
+    "ended():boolean{let none=true;try{if(this.input!==null){this.input.reset();"
+    "none=this.input.available()<=0;}if(this.reader!==null){this.reader.reset();"
+    "none=$plainInput(this.reader).read()<0;this.reader.reset();}}catch(e){}return "
+    "none;} "
     "} "
     "class $StreamResult { "
     "output:any=null;writer:any=null;system:any=null; "
     "constructor(x:any=null){if(typeof x==='string')this.system=x;else "
-    "if(x!==null){if(x.chars)this.writer=x;else this.output=x;}} "
+    "if(x!==null){if(x.write$$String)this.writer=x;else this.output=x;}} "
     "getOutputStream():any{return this.output;}setOutputStream(x:any){this.output=x;} "
     "getWriter():any{return this.writer;}setWriter(x:any){this.writer=x;} "
     "getSystemId():any{return this.system;}setSystemId(x:any){this.system=x;} "
@@ -178,8 +182,10 @@ static const char xml_transform_support[] =
     "new Error('TransformerException'); "
     "let s=this.method==='text'||this.omit==='yes'?'':'<?xml version=\"1.0\" "
     "encoding=\"UTF-8\"'+(n!==null&&n.kind===9?' standalone=\"no\"':'')+'?>'; "
-    "if(n!==null)s+=this.serialize(n,[],[]);if(dst.writer!==null){dst.writer.write(s);"
-    "dst.writer.flush();}else{dst.output.write($utfBytes(s,false));dst.output.flush();}"
+    "if(n!==null)s+=this.serialize(n,[],[]);if(dst.writer!==null){$plainOutput(dst."
+    "writer).write(s);"
+    "dst.writer.flush();}else{$plainOutput(dst.output).write($utfBytes(s,false));"
+    "dst.output.flush();}"
     "return;} "
     "let target=dst.getNode();if(target===null){target=new "
     "$DomNode(null,9,'#document');dst.setNode(target);} "

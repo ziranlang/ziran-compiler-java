@@ -17,6 +17,8 @@ typedef struct JavaFile {
   int big_longs;             /* Needs all 64 bits of a long. */
   int opens;                 /* Calls a method that opens the address of a URL. */
   int dates;                 /* Names a class of the JDK that gives or takes a Date. */
+  int sets_streams;          /* Calls System.setOut or System.setErr. */
+  int shows_frames;          /* Asks an error for its stack trace. */
 } JavaFile;
 
 /* The groups of a program, found when the first of its files is read. */
@@ -109,6 +111,10 @@ static Name *used_files(Java *j, const char *file, JavaFile *asks) {
     asks->reads_json |= token_is(&unit->l, "Json");
     asks->opens |= selector && (token_is(&unit->l, "openConnection") ||
                                 token_is(&unit->l, "openStream"));
+    asks->shows_frames |= selector && (token_is(&unit->l, "printStackTrace") ||
+                                       token_is(&unit->l, "getStackTrace"));
+    asks->sets_streams |=
+        selector && (token_is(&unit->l, "setOut") || token_is(&unit->l, "setErr"));
     if (token_is(&unit->l, "instanceof")) {
       Lexer look = unit->l;
       do {
@@ -258,6 +264,30 @@ static int program_needs_big_longs(Java *j) {
     known = known->next;
   }
   return known != NULL;
+}
+
+/* Whether what the program prints can go to another stream than the console. */
+static int sets_streams(Java *j) {
+  for (JavaFile *known = *program_files(j); known; known = known->next) {
+    if (known->sets_streams) {
+      return 1;
+    }
+  }
+  return 0;
+}
+
+/* Whether this file belongs to a program that shows stack traces, and not to library/.
+ */
+static int shows_frames(Java *j) {
+  if (strstr(j->original->path, "library/java/")) {
+    return 0;
+  }
+  for (JavaFile *known = *program_files(j); known; known = known->next) {
+    if (known->shows_frames && !strstr(known->file, "library/java/")) {
+      return 1;
+    }
+  }
+  return 0;
 }
 
 /* Whether some file of the program opens the address of a URL. */

@@ -257,6 +257,17 @@ static void base_constructor(Java *j) {
   write_word(j, ";");
 }
 
+/* Whether a constructor of BASE, a class of a library, takes other objects there than
+ * Java code has. */
+static int crosses_constructor(Java *j, Name *base) {
+  for (Name *m = members_of(j, base); m; m = m->next) {
+    if (!strcmp(m->name, "new") && crosses_library(j, m)) {
+      return 1;
+    }
+  }
+  return 0;
+}
+
 /* Written in a constructor after its opening brace. */
 static void constructor_prologue(Java *j) {
   Name *class = j->descriptor, *base = class->base ? class_of(j, class->base) : NULL;
@@ -271,7 +282,8 @@ static void constructor_prologue(Java *j) {
   } else if (base && !base->prefix && !token_is(&j->l, "this") &&
              (base->outer || (shared_arity(base) && token_is(&j->l, "super")))) {
     base_constructor(j);
-  } else if (base && base->encloser) {
+  } else if (base && (base->encloser || (base->prefix && token_is(&j->l, "super") &&
+                                         crosses_constructor(j, base)))) {
     base_constructor(j);
 
   } else if (!class->base && token_is(&j->l, "super") && after(j, "(")) {

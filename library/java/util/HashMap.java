@@ -1,7 +1,7 @@
 package java.util;
 
 /** A table of chains that grows like the one of the JDK, which gives the same order. */
-public class HashMap<K, V> extends AbstractMap<K, V> {
+public class HashMap<K, V> extends EntryMap<K, V> {
   Object[] table;
   int count;
   int changes;

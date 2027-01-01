@@ -1,9 +1,9 @@
 package java.util;
 
 class MapEntries<K, V> extends AbstractSet<Map.Entry<K, V>> {
-  final AbstractMap<K, V> map;
+  final EntryMap<K, V> map;
 
-  MapEntries(AbstractMap<K, V> map) {
+  MapEntries(EntryMap<K, V> map) {
     this.map = map;
   }
 

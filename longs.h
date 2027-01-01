@@ -166,7 +166,8 @@ static int needs_big_longs(Java *j, Source *source) {
                                       "longBitsToDouble", "multiplyHigh",
                                       "toUnsignedLong",   "parseUnsignedLong",
                                       "summarizingLong",  "LongSummaryStatistics",
-                                      "BigInteger"},
+                                      "BigInteger",       "readLong",
+                                      "LongBuffer",       "asLongBuffer"},
                            *const members[] = {"MAX_VALUE",      "MIN_VALUE",
                                                "reverse",        "reverseBytes",
                                                "rotateLeft",     "rotateRight",
@@ -177,6 +178,7 @@ static int needs_big_longs(Java *j, Source *source) {
   Lexer l = {.source = source, .rules = &java_lexer_rules};
   Name *wide = NULL;
   int before = 0; /* Whether the token before is a long. */
+  int bytes = strstr(source->text, "ByteBuffer") != NULL;
   lex_next(&l);
   while (l.token.kind != TOK_END) {
     for (size_t i = 0; l.token.kind == TOK_NAME && i < sizeof names / sizeof *names;
@@ -184,6 +186,9 @@ static int needs_big_longs(Java *j, Source *source) {
       if (token_is(&l, names[i])) {
         return 1;
       }
+    }
+    if (bytes && token_is(&l, "getLong")) {
+      return 1;
     }
     if (long_literal(&l) && l.token.number > 9007199254740991.0) {
       return 1;

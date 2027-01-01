@@ -1,7 +1,7 @@
 package java.util;
 
 /** A LinkedHashMap from its last entry to its first. */
-class ReversedMap<K, V> extends AbstractMap<K, V> implements SequencedMap<K, V> {
+class ReversedMap<K, V> extends EntryMap<K, V> implements SequencedMap<K, V> {
   final LinkedHashMap<K, V> map;
 
   ReversedMap(LinkedHashMap<K, V> map) {

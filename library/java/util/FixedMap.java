@@ -3,7 +3,7 @@ package java.util;
 import java.util.function.BiFunction;
 
 /** A map that nobody can change through it. */
-class FixedMap<K, V> extends AbstractMap<K, V> {
+class FixedMap<K, V> extends EntryMap<K, V> {
   final Map<K, V> map;
 
   FixedMap(Map<K, V> map) {

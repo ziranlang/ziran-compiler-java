@@ -40,23 +40,48 @@ public interface Map<K, V> {
 
   V get(Object key);
 
-  V getOrDefault(Object key, V other);
+  default V getOrDefault(Object key, V other) {
+    V value = get(key);
+    return value != null || containsKey(key) ? value : other;
+  }
 
   V put(K key, V value);
 
-  V putIfAbsent(K key, V value);
+  default V putIfAbsent(K key, V value) {
+    V old = get(key);
+    if (old == null) put(key, value);
+    return old;
+  }
 
   void putAll(Map<K, V> other);
 
   V remove(Object key);
 
-  boolean remove(Object key, Object value);
+  default boolean remove(Object key, Object value) {
+    V old = get(key);
+    if (!(value == null ? old == null && containsKey(key) : value.equals(old))) return false;
+    remove(key);
+    return true;
+  }
 
-  V replace(K key, V value);
+  default V replace(K key, V value) {
+    return containsKey(key) ? put(key, value) : null;
+  }
 
-  boolean replace(K key, V old, V value);
+  default boolean replace(K key, V old, V value) {
+    V now = get(key);
+    if (!(old == null ? now == null && containsKey(key) : old.equals(now))) return false;
+    put(key, value);
+    return true;
+  }
 
-  void replaceAll(BiFunction<K, V, V> change);
+  default void replaceAll(BiFunction<K, V, V> change) {
+    Iterator<Map.Entry<K, V>> each = entrySet().iterator();
+    while (each.hasNext()) {
+      Map.Entry<K, V> entry = each.next();
+      entry.setValue(change.apply(entry.getKey(), entry.getValue()));
+    }
+  }
 
   boolean containsKey(Object key);
 
@@ -70,15 +95,46 @@ public interface Map<K, V> {
 
   Set<Map.Entry<K, V>> entrySet();
 
-  void forEach(BiConsumer<K, V> action);
+  default void forEach(BiConsumer<K, V> action) {
+    Iterator<Map.Entry<K, V>> each = entrySet().iterator();
+    while (each.hasNext()) {
+      Map.Entry<K, V> entry = each.next();
+      action.accept(entry.getKey(), entry.getValue());
+    }
+  }
 
-  V computeIfAbsent(K key, Function<K, V> make);
+  default V computeIfAbsent(K key, Function<K, V> make) {
+    V old = get(key);
+    if (old != null) return old;
+    V value = make.apply(key);
+    if (value != null) put(key, value);
+    return value;
+  }
 
-  V computeIfPresent(K key, BiFunction<K, V, V> change);
+  default V computeIfPresent(K key, BiFunction<K, V, V> change) {
+    V old = get(key);
+    if (old == null) return null;
+    V value = change.apply(key, old);
+    if (value == null) remove(key);
+    else put(key, value);
+    return value;
+  }
 
-  V compute(K key, BiFunction<K, V, V> change);
+  default V compute(K key, BiFunction<K, V, V> change) {
+    V value = change.apply(key, get(key));
+    if (value == null) remove(key);
+    else put(key, value);
+    return value;
+  }
 
-  V merge(K key, V value, BiFunction<V, V, V> join);
+  default V merge(K key, V value, BiFunction<V, V, V> join) {
+    if (value == null) throw new NullPointerException();
+    V old = get(key);
+    V next = old == null ? value : join.apply(old, value);
+    if (next == null) remove(key);
+    else put(key, next);
+    return next;
+  }
 
   static <A, B> Map.Entry<A, B> entry(A key, B value) {
     if (key == null || value == null) throw new NullPointerException();

@@ -1,8 +1,5 @@
 package java.util;
 
-import java.util.Comparator;
-import java.util.function.UnaryOperator;
-
 /** What a list needs beyond its size and the element at an index. */
 public abstract class AbstractList<E> extends AbstractCollection<E> implements List<E> {
   protected int modCount;
@@ -59,20 +56,6 @@ public abstract class AbstractList<E> extends AbstractCollection<E> implements L
   public void clear() {
     for (int i = size() - 1; i >= 0; i--) {
       remove(i);
-    }
-  }
-
-  public void sort(Comparator<E> order) {
-    Object[] values = toArray();
-    Sorting.sort(values, 0, values.length, (Comparator<Object>) order);
-    for (int i = 0; i < values.length; i++) {
-      set(i, (E) values[i]);
-    }
-  }
-
-  public void replaceAll(UnaryOperator<E> change) {
-    for (int i = 0; i < size(); i++) {
-      set(i, change.apply(get(i)));
     }
   }
 

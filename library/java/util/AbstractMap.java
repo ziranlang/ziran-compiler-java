@@ -1,10 +1,6 @@
 package java.util;
 
-import java.util.function.BiConsumer;
-import java.util.function.BiFunction;
-import java.util.function.Function;
-
-/** What the maps share. A map only has to find, add and remove an entry and to walk them. */
+/** A map for programs to extend: entrySet() is enough for one that nobody changes. */
 public abstract class AbstractMap<K, V> implements Map<K, V> {
   public static class SimpleEntry<K, V> extends MapEntry<K, V> {
     public SimpleEntry(K key, V value) {
@@ -26,20 +22,19 @@ public abstract class AbstractMap<K, V> implements Map<K, V> {
     }
   }
 
-  abstract MapEntry<K, V> find(Object key);
+  public abstract Set<Map.Entry<K, V>> entrySet();
 
-  abstract Iterator<Map.Entry<K, V>> entries();
+  private Map.Entry<K, V> entry(Object key) {
+    Iterator<Map.Entry<K, V>> each = entrySet().iterator();
+    while (each.hasNext()) {
+      Map.Entry<K, V> entry = each.next();
+      if (key == null ? entry.getKey() == null : key.equals(entry.getKey())) return entry;
+    }
+    return null;
+  }
 
-  public abstract int size();
-
-  public abstract V put(K key, V value);
-
-  public abstract V remove(Object key);
-
-  public abstract void clear();
-
-  /** A map that orders its entries by their use hears of each one. */
-  void used(MapEntry<K, V> entry) {
+  public int size() {
+    return entrySet().size();
   }
 
   public boolean isEmpty() {
@@ -47,31 +42,20 @@ public abstract class AbstractMap<K, V> implements Map<K, V> {
   }
 
   public V get(Object key) {
-    MapEntry<K, V> entry = find(key);
-    if (entry == null) return null;
-    used(entry);
-    return entry.value;
-  }
-
-  public V getOrDefault(Object key, V other) {
-    MapEntry<K, V> entry = find(key);
-    if (entry == null) return other;
-    used(entry);
-    return entry.value;
+    Map.Entry<K, V> found = entry(key);
+    return found == null ? null : found.getValue();
   }
 
   public boolean containsKey(Object key) {
-    return find(key) != null;
+    return entry(key) != null;
   }
 
   public boolean containsValue(Object value) {
     return values().contains(value);
   }
 
-  public V putIfAbsent(K key, V value) {
-    V old = get(key);
-    if (old == null) put(key, value);
-    return old;
+  public V put(K key, V value) {
+    throw new UnsupportedOperationException();
   }
 
   public void putAll(Map<K, V> other) {
@@ -82,79 +66,21 @@ public abstract class AbstractMap<K, V> implements Map<K, V> {
     }
   }
 
-  public boolean remove(Object key, Object value) {
-    MapEntry<K, V> entry = find(key);
-    if (entry == null || !(value == null ? entry.value == null : value.equals(entry.value))) {
-      return false;
-    }
-    remove(key);
-    return true;
-  }
-
-  public V replace(K key, V value) {
-    MapEntry<K, V> entry = find(key);
-    if (entry == null) return null;
-    used(entry);
-    return entry.setValue(value);
-  }
-
-  public boolean replace(K key, V old, V value) {
-    MapEntry<K, V> entry = find(key);
-    if (entry == null || !(old == null ? entry.value == null : old.equals(entry.value))) {
-      return false;
-    }
-    used(entry);
-    entry.setValue(value);
-    return true;
-  }
-
-  public void replaceAll(BiFunction<K, V, V> change) {
-    Iterator<Map.Entry<K, V>> each = entries();
+  public V remove(Object key) {
+    Iterator<Map.Entry<K, V>> each = entrySet().iterator();
     while (each.hasNext()) {
       Map.Entry<K, V> entry = each.next();
-      entry.setValue(change.apply(entry.getKey(), entry.getValue()));
+      if (key == null ? entry.getKey() == null : key.equals(entry.getKey())) {
+        V value = entry.getValue();
+        each.remove();
+        return value;
+      }
     }
+    return null;
   }
 
-  public void forEach(BiConsumer<K, V> action) {
-    Iterator<Map.Entry<K, V>> each = entries();
-    while (each.hasNext()) {
-      Map.Entry<K, V> entry = each.next();
-      action.accept(entry.getKey(), entry.getValue());
-    }
-  }
-
-  public V computeIfAbsent(K key, Function<K, V> make) {
-    V old = get(key);
-    if (old != null) return old;
-    V value = make.apply(key);
-    if (value != null) put(key, value);
-    return value;
-  }
-
-  public V computeIfPresent(K key, BiFunction<K, V, V> change) {
-    V old = get(key);
-    if (old == null) return null;
-    V value = change.apply(key, old);
-    if (value == null) remove(key);
-    else put(key, value);
-    return value;
-  }
-
-  public V compute(K key, BiFunction<K, V, V> change) {
-    V value = change.apply(key, get(key));
-    if (value == null) remove(key);
-    else put(key, value);
-    return value;
-  }
-
-  public V merge(K key, V value, BiFunction<V, V, V> join) {
-    if (value == null) throw new NullPointerException();
-    V old = get(key);
-    V next = old == null ? value : join.apply(old, value);
-    if (next == null) remove(key);
-    else put(key, next);
-    return next;
+  public void clear() {
+    entrySet().clear();
   }
 
   public Set<K> keySet() {
@@ -165,16 +91,12 @@ public abstract class AbstractMap<K, V> implements Map<K, V> {
     return new MapValues<V>((Map<Object, V>) this);
   }
 
-  public Set<Map.Entry<K, V>> entrySet() {
-    return new MapEntries<K, V>(this);
-  }
-
   public boolean equals(Object other) {
     if (other == this) return true;
     if (!(other instanceof Map)) return false;
     Map<K, V> map = (Map<K, V>) other;
     if (map.size() != size()) return false;
-    Iterator<Map.Entry<K, V>> each = entries();
+    Iterator<Map.Entry<K, V>> each = entrySet().iterator();
     while (each.hasNext()) {
       Map.Entry<K, V> entry = each.next();
       V value = entry.getValue();
@@ -188,7 +110,7 @@ public abstract class AbstractMap<K, V> implements Map<K, V> {
 
   public int hashCode() {
     int hash = 0;
-    Iterator<Map.Entry<K, V>> each = entries();
+    Iterator<Map.Entry<K, V>> each = entrySet().iterator();
     while (each.hasNext()) {
       hash += each.next().hashCode();
     }
@@ -197,7 +119,7 @@ public abstract class AbstractMap<K, V> implements Map<K, V> {
 
   public String toString() {
     StringBuilder out = new StringBuilder("{");
-    Iterator<Map.Entry<K, V>> each = entries();
+    Iterator<Map.Entry<K, V>> each = entrySet().iterator();
     boolean first = true;
     while (each.hasNext()) {
       Map.Entry<K, V> entry = each.next();

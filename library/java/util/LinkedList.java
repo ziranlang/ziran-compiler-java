@@ -1,9 +1,10 @@
 package java.util;
 
 import java.util.Comparator;
+import java.util.NoSuchElementException;
 import java.util.function.UnaryOperator;
 
-public class LinkedList<E> extends AbstractDeque<E> implements List<E> {
+public class LinkedList<E> extends AbstractSequentialList<E> implements Deque<E> {
   /** The ends of the chain: HEAD.after is the first link, HEAD.before the last. */
   final Link<E> head;
   int count;
@@ -55,6 +56,93 @@ public class LinkedList<E> extends AbstractDeque<E> implements List<E> {
 
   public int size() {
     return count;
+  }
+
+  public boolean add(E value) {
+    addLast(value);
+    return true;
+  }
+
+  public boolean offer(E value) {
+    addLast(value);
+    return true;
+  }
+
+  public boolean offerFirst(E value) {
+    addFirst(value);
+    return true;
+  }
+
+  public boolean offerLast(E value) {
+    addLast(value);
+    return true;
+  }
+
+  public void push(E value) {
+    addFirst(value);
+  }
+
+  public E pop() {
+    return removeFirst();
+  }
+
+  public E peek() {
+    return peekFirst();
+  }
+
+  public E poll() {
+    return pollFirst();
+  }
+
+  public E element() {
+    return getFirst();
+  }
+
+  public E remove() {
+    return removeFirst();
+  }
+
+  private void filled() {
+    if (size() == 0) throw new NoSuchElementException();
+  }
+
+  public E getFirst() {
+    filled();
+    return peekFirst();
+  }
+
+  public E getLast() {
+    filled();
+    return peekLast();
+  }
+
+  public E removeFirst() {
+    filled();
+    return pollFirst();
+  }
+
+  public E removeLast() {
+    filled();
+    return pollLast();
+  }
+
+  private boolean removeNext(Iterator<E> each, Object value) {
+    while (each.hasNext()) {
+      E next = each.next();
+      if (value == null ? next == null : value.equals(next)) {
+        each.remove();
+        return true;
+      }
+    }
+    return false;
+  }
+
+  public boolean removeFirstOccurrence(Object value) {
+    return removeNext(iterator(), value);
+  }
+
+  public boolean removeLastOccurrence(Object value) {
+    return removeNext(descendingIterator(), value);
   }
 
   public void addFirst(E value) {
@@ -149,10 +237,6 @@ public class LinkedList<E> extends AbstractDeque<E> implements List<E> {
     }
   }
 
-  public List<E> subList(int from, int to) {
-    return new PartList<E>(this, from, to);
-  }
-
   public Iterator<E> iterator() {
     return new LinkCursor<E>(this, 0);
   }
@@ -167,14 +251,6 @@ public class LinkedList<E> extends AbstractDeque<E> implements List<E> {
 
   public Iterator<E> descendingIterator() {
     return new BackCursor<E>(new LinkCursor<E>(this, count));
-  }
-
-  public boolean equals(Object other) {
-    return other == this || (other instanceof List && Sorting.same(this, (List<E>) other));
-  }
-
-  public int hashCode() {
-    return Sorting.hash(this);
   }
 
   public Object clone() {

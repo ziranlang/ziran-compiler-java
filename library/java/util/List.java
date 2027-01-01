@@ -19,9 +19,19 @@ public interface List<E> extends SequencedCollection<E> {
 
   boolean addAll(int index, Collection<E> other);
 
-  void sort(Comparator<E> order);
+  default void sort(Comparator<E> order) {
+    Object[] values = toArray();
+    Sorting.sort(values, 0, values.length, (Comparator<Object>) order);
+    for (int i = 0; i < values.length; i++) {
+      set(i, (E) values[i]);
+    }
+  }
 
-  void replaceAll(UnaryOperator<E> change);
+  default void replaceAll(UnaryOperator<E> change) {
+    for (int i = 0; i < size(); i++) {
+      set(i, change.apply(get(i)));
+    }
+  }
 
   List<E> subList(int from, int to);
 
