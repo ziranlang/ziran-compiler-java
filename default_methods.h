@@ -147,3 +147,58 @@ static const char *interface_call(Java *j) {
   }
   return NULL;
 }
+
+/* ---- Loops over the objects of a library ----
+ * An iterator of a bound library has no forEachRemaining(), and a collection of it has
+ * no forEach(). Both loop here if the object does not do it itself. */
+
+static const char loop_support[] =
+    "function $eachRemaining(it: any): (f: any) => void { return (f: any) => { "
+    "if (f === null) throw new Error('NullPointerException'); "
+    "if (typeof it.forEachRemaining === 'function') it.forEachRemaining(f); "
+    "else while (it.hasNext()) f.accept(it.next()); }; } "
+    "function $each(all: any): (f: any) => void { return (f: any) => { "
+    "if (f === null) throw new Error('NullPointerException'); "
+    "if (typeof all.forEach === 'function') all.forEach(f); "
+    "else { const it = all.iterator(); while (it.hasNext()) f.accept(it.next()); } "
+    "}; } ";
+
+static int loops_itself(const Name *method) {
+  return method->is_default && !strcmp(method->name, "forEachRemaining");
+}
+
+/* A call of one of the two on a value of KIND, which is written from START. */
+static const char *loop_method(Java *j, size_t start, const char *kind,
+                               const char *name) {
+  int remaining = !strcmp(name, "forEachRemaining");
+  if (!remaining && strcmp(name, "forEach")) {
+    return NULL;
+  }
+  Name *own = find_member(j, kind, name, 1);
+  const char *action = NULL;
+  if (own) {
+    action = remaining && loops_itself(own->original) ? own->arguments->type : NULL;
+  } else if (!remaining && (!strncmp(kind, "java.lang.Iterable<", 19) ||
+                            !strncmp(kind, "Iterable<", 9))) {
+    action = format(j, "java.util.function.Consumer<%s>", kind_argument(j, kind, 0));
+  } else if (!remaining) {
+    Name *cursor = find_member(j, kind, "iterator", 1);
+    Name *next = cursor ? find_member(j, cursor->type, "next", 1) : NULL;
+    action = next ? format(j, "java.util.function.Consumer<%s>", next->type) : NULL;
+  }
+  if (!action) {
+    return NULL;
+  }
+  j->loops = 1;
+  wrap(j, start, remaining ? "$eachRemaining(" : "$each(", ")");
+  expect(j, "(");
+  write_word(j, "(");
+  if (lambda_parameters(j) == LAMBDA_NONE) {
+    operation(j, 2);
+  } else {
+    expression(j, action);
+  }
+  expect(j, ")");
+  write_word(j, ")");
+  return "void";
+}

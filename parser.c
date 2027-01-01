@@ -130,6 +130,7 @@ typedef struct Java {
   int comparisons, formats, console;
   size_t helpers;         /* The length of the text put before the program. */
   int library_sources;    /* 1: java.util comes from library/, 2: it does not. */
+  int loops;              /* Uses $each() or $eachRemaining(). */
   struct JavaFile *group; /* The files that this module joins, see file_groups.h. */
   Name *group_imports;
   Name *own_names; /* The simple names of the classes of this source. */
@@ -478,6 +479,8 @@ static Java *source_file(Java *j, const char *file);
 static int functional_object(Java *j, const char *target, const char *kind);
 static const char *library_name(Java *j, Name *class);
 static const char *typed_arguments(Java *j, const char *out, const char *kind);
+static const char *loop_method(Java *j, size_t start, const char *kind,
+                               const char *name);
 static const char *nested_class(Java *j, Name *class, const char *name, unsigned depth);
 static Name *class_of(Java *j, const char *kind);
 static Name *import_library(Java *j, Name *class, const char *simple);
@@ -4623,6 +4626,9 @@ static const char *operand(Java *j, int *bounded) {
         typed = comparable_member(j, primary_start, kind, name);
         typed = typed ? typed : object_member(j, primary_start, kind, name);
       }
+      if (instance && !typed && token_is(&j->l, "(")) {
+        typed = loop_method(j, primary_start, kind, name);
+      }
       typed = typed ? typed : member_access(j, kind, name);
       if (typed) {
         kind = typed;
@@ -6383,6 +6389,9 @@ static void member(Java *j, int interface) {
     write_word(j, format(j, "$init%d", fixed_arity(*j, NULL)));
   } else {
     write_word(j, constructor ? "constructor" : name);
+    if (interface && method && loops_itself(method)) {
+      write_word(j, "?");
+    }
   }
   if (*generics && !constructor) {
     write_word(j, generics);
@@ -7531,6 +7540,9 @@ static Node *java_parse(Frontend *frontend, Source *source, const char **files,
   }
   if (j.error_text || j.typed_catches) {
     wrap(&j, 0, error_text_support, "");
+  }
+  if (j.loops) {
+    wrap(&j, 0, loop_support, "");
   }
   if (j.throwables) {
     wrap(&j, 0, throwable_support, "");
