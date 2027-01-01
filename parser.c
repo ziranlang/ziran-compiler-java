@@ -67,6 +67,7 @@ typedef struct Name {
   struct Name *arities;
   int lazy, steps;
   struct Name *components, *permitted, *nested, *outer, *captures;
+  struct Name *inner; /* Its classes, known before their own bodies are read. */
   const char *simple;
   Deferred *deferred, *starts; /* Delayed members, and each constructor's name. */
   struct Name *annotations;
@@ -81,7 +82,7 @@ typedef struct Name {
   int is_local, captures_self, delegates, is_field, is_default, is_private;
   const char *generics, *slot; /* SLOT is the property that holds a method. */
   /* See start_order.h: called names, the calls of the bodies, the initializers. */
-  struct Name *startup;
+  struct Name *startup, *static_names;
   const char *bodies;
   int start_order, stages;
   unsigned self;
@@ -125,7 +126,12 @@ typedef struct Java {
   Name *units;
   Libraries *libraries;
   Spellings *spelled;
-  int float_text, grids, boxes, longs, system, error_text, own_errors;
+  int float_text, grids, boxes, longs, system, error_text, own_errors, prints;
+  int comparisons, formats;
+  size_t helpers;         /* The length of the text put before the program. */
+  int library_sources;    /* 1: java.util comes from library/, 2: it does not. */
+  struct JavaFile *group; /* The files that this module joins, see file_groups.h. */
+  Name *group_imports;
   Name *own_names; /* The simple names of the classes of this source. */
   Name *last_class, *chosen;
   Reference *references;
@@ -463,8 +469,12 @@ static void catch_clauses(Java *j);
 static void callback_annotation(Java *j, const char *name);
 static void load_library(Java *j, const char *directory);
 static Name *library_class(Java *j, const char *name);
+static void name_in_type(Java *j, Name *class);
 static const char *library_name(Java *j, Name *class);
 static const char *library_storage(Java *j, Name *class, const char *kind);
+static Java *source_file(Java *j, const char *file);
+static int functional_object(Java *j, const char *target, const char *kind);
+static const char *library_name(Java *j, Name *class);
 static const char *typed_arguments(Java *j, const char *out, const char *kind);
 static const char *nested_class(Java *j, Name *class, const char *name, unsigned depth);
 static Name *class_of(Java *j, const char *kind);
@@ -481,8 +491,15 @@ static Name *class_of(Java *j, const char *kind);
 
 #include "../../shared/jvm/source_import.h"
 
+#include "library_sources.h"
+
 static char *source_import(Java *j, const char *name, size_t at) {
   Source *source = j->l.source;
+  name = shipped_class(j, name);
+  if (*name == '$') {
+    const char *shipped = library_file(j, name + 1);
+    return source_text(source->arena, shipped, strlen(shipped));
+  }
   char *file = jvm_java_path(source, j->package, name);
   if (!file) {
     return NULL;
@@ -499,7 +516,7 @@ static char *source_import(Java *j, const char *name, size_t at) {
   return file;
 }
 
-static void emit_import(Java *j, const char *simple, const char *target, int runtime) {
+static void write_import(Java *j, const char *simple, const char *target, int runtime) {
   size_t length = strlen(target);
   int types = !runtime || (length >= 5 && !strcmp(target + length - 5, ".d.ts"));
   write_word(j, types ? "import type {" : "import {");
@@ -514,6 +531,9 @@ static void emit_import(Java *j, const char *simple, const char *target, int run
   }
   write_word(j, "\";");
 }
+
+static void emit_import(Java *j, const char *simple, const char *target, int runtime);
+static int same_group(Java *j, const char *file);
 
 /* Defer lookup until all top-level types in this compilation unit are known.
  * A signature needs the sibling declaration without embedding that version of
@@ -579,6 +599,32 @@ static int qualified_callback(Java *j) {
   return 1;
 }
 
+/* Lets this file use the class that QUALIFIED names, if its source is there, and gives
+ * its name here. That is an alias if SIMPLE already means another class. */
+static const char *declare_qualified(Java *j, const char *qualified,
+                                     const char *simple) {
+  const char *file = source_import(j, qualified, j->l.token.start);
+  if (!file) {
+    return NULL;
+  }
+  Name *known = lookup(j->declared_types, simple);
+  if (known &&
+      (!known->type || strcmp(known->type + (*known->type == '$'), qualified))) {
+    Name *class = lookup(source_file(j, file)->units, simple);
+    if (!class) {
+      error(j, "ambiguous qualified source name");
+    }
+    return library_name(j, class);
+  }
+  if (!known) {
+    if (!lookup(j->qualified, simple)) {
+      declare(j, &j->qualified, simple, file, 0);
+    }
+    declare(j, &j->declared_types, simple, qualified, 0);
+  }
+  return simple;
+}
+
 /* A qualified source name may be followed by a field or method selector.
  * Only consume a package prefix if a matching Java source unit exists. */
 static void qualify(Java *j) {
@@ -638,19 +684,12 @@ static void qualify(Java *j) {
     if (strlen(qualified) > 512) {
       error(j, "qualified name too long");
     }
-    const char *file = source_import(j, qualified, j->l.token.start);
-    if (file) {
-      Name *known = lookup(j->declared_types, simple);
-      if (known && (!known->type || strcmp(known->type, qualified))) {
-        error(j, "ambiguous qualified source name");
-      }
-      if (!known) {
-        declare(j, &j->qualified, simple, file, 0);
-        declare(j, &j->declared_types, simple, qualified, 0);
-      }
+    const char *name = declare_qualified(j, qualified, simple);
+    if (name) {
       while (j->l.token.start < look.token.start) {
         next(j);
       }
+      j->l.token.text = name;
       return;
     }
     lex_next(&look);
@@ -663,7 +702,7 @@ static void package_imports(Java *j) {
   }
   for (Reference *r = j->references; r; r = r->next) {
     const char *simple = r->token.text, *name = simple;
-    if (lookup(j->declared_types, simple)) {
+    if (lookup(j->declared_types, simple) || lookup(j->qualified, simple)) {
       continue;
     }
     if (j->package) {
@@ -688,6 +727,9 @@ static void package_imports(Java *j) {
     }
     if (file) {
       j->l.token.start = r->token.start;
+      for (Name *s = j->spelled->classes; s; s = s->next) {
+        r->runtime |= s->used & 2 && s->type && !strcmp(s->type, simple);
+      }
       emit_import(j, simple, file, r->runtime);
     }
   }
@@ -1043,6 +1085,16 @@ static void qualified_imports(Java *j) {
   }
 }
 
+/* The classes of java.util that are no collections, for import java.util.*. */
+static void util_names(Java *j) {
+  static const char *const names[] = {"Arrays", "Comparator", "Locale", "Objects"};
+  for (size_t i = 0; i < sizeof names / sizeof *names; i++) {
+    if (!lookup(j->declared_types, names[i])) {
+      declare(j, &j->declared_types, names[i], format(j, "java.util.%s", names[i]), 0);
+    }
+  }
+}
+
 static void path(Java *j, int imported) {
   int is_static = imported && take(j, "static");
   size_t at = j->l.token.start;
@@ -1051,6 +1103,9 @@ static void path(Java *j, int imported) {
   while (take(j, ".")) {
     if (imported && !is_static && take(j, "*")) {
       declare(j, &j->imports, name, NULL, 0);
+      if (!strcmp(name, "java.util")) {
+        util_names(j);
+      }
       goal_imports(j, &j->declared_types, name);
       exercise_imports(j, &j->declared_types, name);
       health_sample_imports(j, &j->declared_types, name);
@@ -1146,6 +1201,9 @@ static void path(Java *j, int imported) {
                        !strcmp(name, "java.io.ByteArrayOutputStream"))) {
       expect(j, ";");
       return;
+    }
+    if (!is_static) {
+      name = (char *)shipped_class(j, name);
     }
     Name *prior = lookup(j->declared_types, simple);
     Name *members =
@@ -1333,6 +1391,14 @@ static const char *imported_type(Java *j, const char *name) {
   return name;
 }
 
+/* Values of any kind can be Comparable, strings and numbers among them. */
+static int comparable_kind(Java *j, const char *kind) {
+  size_t n = strcspn(kind, "<");
+  return ((n == 10 && !strncmp(kind, "Comparable", n)) ||
+          (n == 20 && !strncmp(kind, "java.lang.Comparable", n))) &&
+         !lookup(j->declared_types, "Comparable");
+}
+
 static const char *mapped_type(Java *j, const char *base);
 
 /* A class of a source where the generated text names it. */
@@ -1340,14 +1406,28 @@ static const char *written_type(Java *j, const char *kind) {
   return strchr(kind, '<') && class_of(j, kind) ? mapped_type(j, kind) : kind;
 }
 
+static const char *library_value(Java *j, Name *class);
+
+/* The same for a class that the program creates or extends. */
+static const char *written_class_value(Java *j, const char *kind) {
+  Name *class = class_of(j, kind);
+  if (class && class->home && !strncmp(kind, "$$", 2)) {
+    library_value(j, class);
+  }
+  return written_type(j, kind);
+}
+
 static const char *mapped_type(Java *j, const char *base) {
   Name *class = class_of(j, base);
   if (class && (class->prefix || (class->home && strchr(base, '$')))) {
     return library_storage(j, class, base);
   }
+  if (class && class->home) {
+    name_in_type(j, class);
+  }
   if (class && strchr(base, '<')) {
-    return typed_arguments(j, source_text(j->l.source->arena, base, strcspn(base, "<")),
-                           base);
+    const char *name = source_text(j->l.source->arena, base, strcspn(base, "<"));
+    return typed_arguments(j, imported_type(j, name), base);
   }
   base = imported_type(j, base);
   if (j->source_visitors && source_node_type(base)) {
@@ -1757,6 +1837,9 @@ static const char *mapped_type(Java *j, const char *base) {
     j->numeric |= 3;
     return "$PrimitiveBox";
   }
+  if (comparable_kind(j, base)) {
+    return "any";
+  }
   if (!strcmp(base, "Throwable") && !lookup(j->declared_types, base)) {
     return mapped_type(j, "Exception");
   }
@@ -1917,11 +2000,24 @@ static const char *parameterized(Java *j, const char *name, int declaration) {
     if (declaration) {
       declare(j, &j->type_parameters, arg, NULL, 0);
       if (take(j, "extends")) {
+        Name *parameter = j->type_parameters;
+        reference(j, 0);
         const char *bound = identifier(j);
-        j->type_parameters->type = bound;
-        arg = format(j, "%s extends %s", arg, mapped_type(j, bound));
+        if (token_is(&j->l, "<")) {
+          bound = parameterized(j, bound, 0);
+        }
+        parameter->type = bound;
+        if (!comparable_kind(j, bound)) {
+          arg = format(j, "%s extends %s", arg, mapped_type(j, bound));
+        }
         while (take(j, "&")) {
-          arg = format(j, "%s & %s", arg, identifier(j));
+          reference(j, 0);
+          const char *other = identifier(j);
+          other = token_is(&j->l, "<") ? parameterized(j, other, 0) : other;
+          if (!comparable_kind(j, other)) {
+            arg = format(j, strstr(arg, " extends ") ? "%s & %s" : "%s extends %s", arg,
+                         mapped_type(j, other));
+          }
         }
       }
     } else {
@@ -2187,6 +2283,7 @@ static void array_initializer(Java *j, const char *element) {
  * generated offsets of the original operands valid for diagnostic mapping. */
 static void wrap(Java *j, size_t start, const char *prefix, const char *suffix) {
   size_t n = strlen(prefix), end = j->length;
+  j->helpers += start ? 0 : n;
   Source *normalized = j->normalized;
   j->normalized = NULL;
   append(j, prefix, n);
@@ -2212,7 +2309,17 @@ static int integral(const char *name) {
          !strcmp(name, "char");
 }
 
+/* Whether a value of KIND is an object of the program for a functional interface of the
+ * JDK. The object has its method, and not the class of a lambda. */
+static int functional_object(Java *j, const char *target, const char *kind) {
+  return target && *kind && function_type(target) && !function_type(kind) &&
+         class_of(j, kind);
+}
+
 static void convert(Java *j, size_t start, const char *target, const char *from) {
+  if (functional_object(j, target, from)) {
+    wrap(j, start, "(", " as any)");
+  }
   if (target &&
       (plain_kind(target) || (box_object(j, from) && unboxed_kind(j, target)))) {
     const char *plain = unbox(j, start, from);
@@ -2222,6 +2329,9 @@ static void convert(Java *j, size_t start, const char *target, const char *from)
    * when assigning to a local with a non-null TypeScript storage type. */
   if (j->graphics && target && graphics_kind(j, target)) {
     wrap(j, start, "(", ")!");
+    return;
+  }
+  if (target && !strcmp(target, "long") && integral(from)) {
     return;
   }
   if (target && !strcmp(target, "long")) {
@@ -2483,14 +2593,17 @@ static Name *bound_member(Name *owner, const char *name, int call) {
 
 /* An import alias protects generated helpers from shadowing. Java reflection
  * and run-time type markers still identify the original declaration. */
-static Name *reified_declaration(Java *j, const char *name) {
+static const char *unaliased(Java *j, const char *name) {
   for (Name *alias = j->import_aliases; alias; alias = alias->next) {
     if (!strcmp(alias->type, name)) {
-      name = alias->name;
-      break;
+      return alias->name;
     }
   }
-  return lookup(j->declared_types, name);
+  return name;
+}
+
+static Name *reified_declaration(Java *j, const char *name) {
+  return lookup(j->declared_types, unaliased(j, name));
 }
 
 static Name *functional_method(Java *j, const char *target);
@@ -2697,6 +2810,7 @@ static const char *fn_static(Java *j) {
 #include "futures.h"
 #include "bit_sets.h"
 #include "hex_format.h"
+#include "string_format.h"
 #include "java_text.h"
 #include "objects.h"
 #include "network_values.h"
@@ -3284,10 +3398,22 @@ static const char *sdk_constructor(Java *j) {
   return event_constructor(j, owner, look);
 }
 
+/* Arrays.asList gives the list of java.util in library/, if this file uses that one. */
+static void list_of_array(Java *j) {
+  Lexer look;
+  const char *name =
+      token_is(&j->l, "Arrays") ? sdk_call(j, "java.util.Arrays", &look) : NULL;
+  if (name && !strcmp(name, "asList") && uses_library(j) &&
+      declare_qualified(j, "java.util.ArrayList", "ArrayList")) {
+    j->l.token.text = "ArrayList";
+  }
+}
+
 static const char *operand(Java *j, int *bounded) {
   *bounded = 0;
   size_t primary_start = j->length;
   int type_qualifier = 0, nullable_array = 0;
+  list_of_array(j);
   qualify(j);
   Token t = j->l.token;
   const char *kind = "";
@@ -3364,6 +3490,9 @@ static const char *operand(Java *j, int *bounded) {
   }
   if (!sdk_type) {
     sdk_type = wrapper_call(j);
+  }
+  if (!sdk_type) {
+    sdk_type = wrapper_constant(j);
   }
   if (!sdk_type) {
     sdk_type = future_call(j);
@@ -3560,6 +3689,11 @@ static const char *operand(Java *j, int *bounded) {
         expect(j, ")");
         size_t start = j->length;
         operation(j, 14);
+        if (function_type(imported_type(j, piece(j, cast, strcspn(cast, "<"))))) {
+          /* A lambda is an object of the interface that its use names. */
+          wrap(j, start, "(", format(j, "as any as %s)", mapped_type(j, cast)));
+          return cast;
+        }
         const char *prefix =
             format(j,
                    "((value: unknown) => { if (value !== null && !(%s)) throw new "
@@ -3576,9 +3710,10 @@ static const char *operand(Java *j, int *bounded) {
       size_t start = j->length;
       const char *from = operation(j, 14);
       Name *class = class_of(j, cast);
-      if (class && class->prefix) {
+      if ((class && class->prefix) || comparable_kind(j, cast) ||
+          lookup(j->type_parameters, piece(j, cast, strcspn(cast, "[<")))) {
         /* Types of a library describe its values, so no check is needed to read them.
-         */
+         * Java itself does not check a cast to a type parameter. */
         wrap(j, start, "(", format(j, "as any as %s)", mapped_type(j, cast)));
       } else if (cast[strlen(cast) - 1] == ']' || strchr(cast, '<') ||
                  !strcmp(from, cast)) {
@@ -3608,6 +3743,24 @@ static const char *operand(Java *j, int *bounded) {
        * value needs the saturating floating-point conversion first. */
       convert(j, start, cast, in_range && integral(cast) ? "int" : from);
       return cast;
+    }
+    if (token_is(&look, "long")) {
+      lex_next(&look);
+      if (token_is(&look, ")")) {
+        next(j);
+        next(j);
+        next(j);
+        size_t start = j->length;
+        const char *from = operation(j, 14);
+        if (holds_box(j, from)) {
+          from = unbox(j, start, from);
+        }
+        if (!strcmp(from, "double") || !strcmp(from, "float")) {
+          j->longs = 1;
+          wrap(j, start, "$toLong(", ")");
+        }
+        return "long";
+      }
     }
     next(j);
     write_word(j, "(");
@@ -3725,11 +3878,7 @@ static const char *operand(Java *j, int *bounded) {
     } else {
       if (!strchr(name, '<') && !strcmp(j->last.text, ">") && j->expected &&
           strchr(j->expected, '<')) {
-        /* The diamond takes its arguments from the type it is assigned to. */
-        size_t n = strlen(name);
-        if (!strncmp(j->expected, name, n) && j->expected[n] == '<') {
-          name = j->expected;
-        }
+        name = diamond(j, name, j->expected);
       }
       Name *created = lookup(j->declared_types, name), *class = class_of(j, name);
       size_t args = j->length;
@@ -3759,7 +3908,7 @@ static const char *operand(Java *j, int *bounded) {
         const char *ctor =
             !strcmp(name, "RuntimeException") || !strcmp(name, "Exception")
                 ? "Error"
-                : written_type(j, name);
+                : written_class_value(j, name);
         wrap(j, args, format(j, "new %s", ctor), "");
         if (created && created->lazy) {
           wrap(j, args, format(j, "(() => { %s.$initialize(); return ", ctor),
@@ -3889,6 +4038,9 @@ static const char *operand(Java *j, int *bounded) {
       kind = member_call(j, n, 0);
     } else {
       Name *owner = !n ? lookup(j->declared_types, name) : NULL;
+      const Name *nested = !n && !owner && strchr(name, '$') && token_is(&j->l, ".")
+                               ? class_of(j, name)
+                               : NULL;
       type_qualifier = owner && token_is(&j->l, ".");
       if (owner && owner->lazy && owner != j->descriptor && token_is(&j->l, ".")) {
         Lexer look = j->l;
@@ -3902,6 +4054,8 @@ static const char *operand(Java *j, int *bounded) {
         write_word(j, format(j, "$static$%s", name));
       } else if (owner && owner->library) {
         write_word(j, library_value(j, owner->library));
+      } else if (nested && nested->home) {
+        write_word(j, library_value(j, (Name *)nested));
       } else {
         write_word(j, owner ? imported_type(j, name)
                             : property(n, name, token_is(&j->l, "(")));
@@ -4141,12 +4295,6 @@ static const char *operand(Java *j, int *bounded) {
           kind = component;
           continue;
         }
-      }
-      if (!strcmp(kind, "$caught") && !strcmp(name, "getMessage") && take(j, "(")) {
-        expect(j, ")");
-        wrap(j, primary_start, "(", " as Error).message");
-        kind = "String";
-        continue;
       }
       if (instance && j->hex_format && !strcmp(kind, "java.util.HexFormat") &&
           token_is(&j->l, "(")) {
@@ -4432,7 +4580,8 @@ static const char *operand(Java *j, int *bounded) {
         typed = caught_member(j, primary_start, name);
       }
       if (instance && !typed) {
-        typed = object_member(j, primary_start, kind, name);
+        typed = comparable_member(j, primary_start, kind, name);
+        typed = typed ? typed : object_member(j, primary_start, kind, name);
       }
       typed = typed ? typed : member_access(j, kind, name);
       if (typed) {
@@ -4490,7 +4639,11 @@ static const char *operand(Java *j, int *bounded) {
 static const char *class_marker(Java *j, const char *name, int declaration) {
   Name *import = declaration ? NULL : reified_declaration(j, name);
   const char *package = awt_callback_type(name) ? NULL : j->package;
-  if (import && import->type) {
+  Name *class = declaration ? NULL : class_of(j, name);
+  if (class && class->home) {
+    package = class->home->package;
+    name = class->name;
+  } else if (import && import->type) {
     package = NULL;
     name = import->type;
   }
@@ -4499,6 +4652,26 @@ static const char *class_marker(Java *j, const char *name, int declaration) {
   snprintf(marker, length, "\"[[java:%s%s%s]]\"", package ? package : "",
            package ? "." : "", name);
   return marker;
+}
+
+/* Every interface that a class has, including those of its interfaces, which the source
+ * FROM names. WRITTEN are the markers that the class has already. */
+static void interface_markers(Java *j, Java *from, Name *interfaces, Name **written,
+                              unsigned depth) {
+  for (Name *i = interfaces; i && depth < 60; i = i->next) {
+    const char *name = piece(j, i->name, strcspn(i->name, "<"));
+    const char *marker = class_marker(from, name, 0);
+    if (!lookup(*written, marker)) {
+      declare(j, written, marker, NULL, 0);
+      write_word(j, marker);
+      write_word(j, "= true;");
+    }
+    Name *class = class_of(from, name);
+    if (class && !class->prefix) {
+      interface_markers(j, class->home ? class->home : from, class->interfaces, written,
+                        depth + 1);
+    }
+  }
 }
 
 /* Use the common parser's precedence. Java promotes narrow integer operands
@@ -4721,7 +4894,7 @@ static const char *operation_with_range(Java *j, int minimum, int *bounded) {
   int checked = array && strchr(array->type, '[') && token_is(&j->l, "=") &&
                 !strcmp(j->last.text, "]") && !integral(left) && strcmp(left, "long") &&
                 strcmp(left, "double") && strcmp(left, "float") &&
-                strcmp(left, "boolean");
+                strcmp(left, "boolean") && !strchr(left, '.');
   for (;;) {
     const char *op = j->l.token.text;
     int level = j->l.token.kind == TOK_OPERATOR || token_is(&j->l, "instanceof")
@@ -5024,19 +5197,19 @@ static void expression(Java *j, const char *target) {
   const char *from = operation(j, 2);
   j->expected = expected;
   if (target && !strcmp(target, "var") &&
-      (bound_type(j, from) || class_of(j, from) || integral(from) ||
-       !strcmp(from, "boolean") || from[strcspn(from, "[")] || !strcmp(from, "char") ||
-       !strcmp(from, "byte") || !strcmp(from, "short") || !strcmp(from, "char[]") ||
-       !strcmp(from, "byte[]") || !strcmp(from, "short[]") || !strcmp(from, "$Lanes") ||
-       !strcmp(from, "double[]") || !strcmp(from, "double") || !strcmp(from, "float") ||
-       builder_type(j, from) || !strcmp(from, "java.util.HexFormat") ||
-       swing_type(j, from) || !strcmp(from, "String") || future_type(from) ||
-       stream_type(from) || xml_transform_type(from) || logging_type(from) ||
-       naming_type(from) || midi_type(from) || image_stream_type(from) ||
-       image_param_type(from) || serial_type(from) || locale_type(from) ||
-       scan_type(from) || text_format_type(from) || throwable_type(from) ||
-       util_error_arity(from) >= 0 || pipeline_kind(from) ||
-       (j->maps && collection_type(from))) &&
+      (!strcmp(from, "Object") || bound_type(j, from) || class_of(j, from) ||
+       integral(from) || !strcmp(from, "boolean") || from[strcspn(from, "[")] ||
+       !strcmp(from, "char") || !strcmp(from, "byte") || !strcmp(from, "short") ||
+       !strcmp(from, "char[]") || !strcmp(from, "byte[]") || !strcmp(from, "short[]") ||
+       !strcmp(from, "$Lanes") || !strcmp(from, "double[]") ||
+       !strcmp(from, "double") || !strcmp(from, "float") || builder_type(j, from) ||
+       !strcmp(from, "java.util.HexFormat") || swing_type(j, from) ||
+       !strcmp(from, "String") || future_type(from) || stream_type(from) ||
+       xml_transform_type(from) || logging_type(from) || naming_type(from) ||
+       midi_type(from) || image_stream_type(from) || image_param_type(from) ||
+       serial_type(from) || locale_type(from) || scan_type(from) ||
+       text_format_type(from) || throwable_type(from) || util_error_arity(from) >= 0 ||
+       pipeline_kind(from) || (j->maps && collection_type(from))) &&
       j->locals) {
     j->locals->type = from;
   }
@@ -5551,7 +5724,9 @@ static void statement_body(Java *j) {
       write_word(j, n && n->base ? n->base : name);
       expect(j, "=");
       write_word(j, "=");
-      expression(j, n ? n->type : NULL);
+      if (!n || !n->type || numeric_rank(n->type) || !null_branch(j)) {
+        expression(j, n ? n->type : NULL);
+      }
     } else {
       expression(j, NULL);
     }
@@ -5789,6 +5964,36 @@ static void skip_initializer(Java *scan) {
   error(scan, "expected ';' or method body");
 }
 
+/* The classes inside CLASS, whose body LOOK enters and whose full name is BINARY.
+ * Signatures around them can name them before CLASS itself is read. */
+static Lexer inner_names(Java *j, Lexer look, Name *class, const char *binary,
+                         int depth) {
+  int member = 0;
+  do {
+    int declares = depth == 1 && !member &&
+                   (token_is(&look, "class") || token_is(&look, "interface") ||
+                    token_is(&look, "enum") || token_is(&look, "record"));
+    depth += token_is(&look, "{") - token_is(&look, "}");
+    member = token_is(&look, ".");
+    lex_next(&look);
+    if (!declares || look.token.kind != TOK_NAME) {
+      continue;
+    }
+    const char *name = look.token.text;
+    lex_next(&look);
+    if (token_is(&look, "=") || token_is(&look, ";") || token_is(&look, ",") ||
+        token_is(&look, ")")) {
+      continue;
+    }
+    while (look.token.kind != TOK_END && !token_is(&look, "{")) {
+      lex_next(&look);
+    }
+    declare(j, &class->inner, name, format(j, "%s$%s", binary, name), 0);
+    look = inner_names(j, look, class->inner, class->inner->type, 0);
+  } while (depth && look.token.kind != TOK_END);
+  return look;
+}
+
 /* All variables of one field declaration, whose first name has been read. */
 static void field_names(Java *j, Java *scan, const char *kind, const char *name,
                         int is_static) {
@@ -5803,9 +6008,7 @@ static void field_names(Java *j, Java *scan, const char *kind, const char *name,
     j->members->is_final = scan->is_final;
     Lexer value = scan->l;
     skip_initializer(scan);
-    if (!is_static) {
-      startup_calls(j, value, scan->l.token.start);
-    }
+    (is_static ? static_uses : startup_calls)(j, value, scan->l.token.start);
     if (!take(scan, ",")) {
       break;
     }
@@ -5815,6 +6018,11 @@ static void field_names(Java *j, Java *scan, const char *kind, const char *name,
 }
 
 static void class_names(Java *j) {
+  Name *class = j->descriptor, *known = lookup(j->declared_types, j->owner);
+  class->inner = known ? known->inner : NULL;
+  if (!class->inner) {
+    inner_names(j, j->l, class, j->owner, 1);
+  }
   Java scan = *j;
   scan.normalized = NULL;
   scan.buffer = NULL;
@@ -5837,6 +6045,8 @@ static void class_names(Java *j) {
       declare(j, &j->declared_types, binary_name, NULL, is_static);
       Name *nested = j->declared_types;
       nested->simple = key;
+      const Name *inner = lookup(j->descriptor->inner, key);
+      nested->inner = inner ? inner->inner : NULL;
       if (!is_static) {
         nested->outer = j->descriptor;
       }
@@ -5858,9 +6068,7 @@ static void class_names(Java *j) {
         j->descriptor->lazy = 1;
       }
       skip_body(&scan);
-      if (!is_static) {
-        startup_calls(j, body, scan.l.token.start);
-      }
+      (is_static ? static_uses : startup_calls)(j, body, scan.l.token.start);
       continue;
     }
     scan.type_parameters = j->type_parameters;
@@ -5908,6 +6116,7 @@ static void class_names(Java *j) {
       method->is_method = 1;
       method->is_private = scan.is_private;
       method->arity = fixed_arity(scan, &method->signature);
+      method->variadic = method->arity < 0;
       method->arguments = functional_parameters(scan);
       if (j->descriptor->is_interface && method->arity == 1) {
         method->parameter = method->arguments->type;
@@ -6023,10 +6232,18 @@ static void field(Java *j, const char *kind, const char *name, const Name *decla
     default_value(j, kind);
     return;
   }
+  if (token_is(&j->l, "null") && (after(j, ";") || after(j, ",")) &&
+      (is_static || !starts_late(j, j->descriptor))) {
+    next(j);
+    default_value(j, kind);
+    return;
+  }
   if (!is_static && starts_late(j, j->descriptor) && !constant_field(j, declared)) {
     default_value(j, kind);
     write_word(j, format(j, "; %s this.%s =", next_stage(j), name));
-    expression(j, kind);
+    if (!null_branch(j)) {
+      expression(j, kind);
+    }
     write_word(j, "; }");
     return;
   }
@@ -6423,7 +6640,7 @@ static void class_declaration(Java *j, Name *nested, int local, const char *anon
     } else if (!base || !base->is_interface) {
       write_word(j, "extends");
       write_word(j, base && base->prefix ? library_base(j, anonymous)
-                                         : written_type(j, anonymous));
+                                         : written_class_value(j, anonymous));
       j->descriptor->base = anonymous;
     } else if (arity) {
       error(j, "anonymous interface implementation has no superclass arguments");
@@ -6434,7 +6651,7 @@ static void class_declaration(Java *j, Name *nested, int local, const char *anon
     record_header(j);
   }
   if (!anonymous && take(j, "extends")) {
-    write_word(j, "extends");
+    int written = 0;
     do {
       reference(j, !interface);
       const char *base = type(j);
@@ -6446,6 +6663,14 @@ static void class_declaration(Java *j, Name *nested, int local, const char *anon
         error(j, "subtype not permitted");
       }
       j->descriptor->base = base;
+      if (interface && implemented_by_shape(j, base)) {
+        declare(j, &j->descriptor->interfaces, base, NULL, 0);
+        if (take(j, ",")) {
+          continue;
+        }
+        break;
+      }
+      write_word(j, written++ ? "," : "extends");
       Name *listener = lookup(j->android_listeners, base);
       const char *adapter = awt_adapter_type(parent ? parent->type : base);
       int direct = 0;
@@ -6467,7 +6692,7 @@ static void class_declaration(Java *j, Name *nested, int local, const char *anon
       } else if (parent && parent->library) {
         write_word(j, library_base(j, base));
       } else {
-        write_word(j, listener ? listener->type : written_type(j, base));
+        write_word(j, listener ? listener->type : written_class_value(j, base));
       }
       if (interface) {
         declare(j, &j->descriptor->interfaces, base, NULL, 0);
@@ -6475,7 +6700,6 @@ static void class_declaration(Java *j, Name *nested, int local, const char *anon
       if (!interface || !take(j, ",")) {
         break;
       }
-      write_word(j, ",");
     } while (1);
   }
   Name *interfaces = NULL;
@@ -6603,9 +6827,9 @@ static void class_declaration(Java *j, Name *nested, int local, const char *anon
       if (j->source_visitors) {
         source_node_defaults(j, n->name);
       }
-      write_word(j, class_marker(j, n->name, 0));
-      write_word(j, "= true;");
     }
+    Name *written = NULL;
+    interface_markers(j, j, interfaces, &written, 0);
     if (j->class_objects) {
       /* Reflection metadata is internal. Its recursive descriptor shape is not
        * part of the instance contract a separately compiled client consumes. */
@@ -6771,6 +6995,56 @@ static Node *print_entry(Java *j, Lexer tokens) {
              : NULL;
 }
 
+#include "file_groups.h"
+
+/* Write the classes of one file. */
+#include "global_names.h"
+
+static void java_translate(Java *j) {
+  unicode_input(j);
+  Source *translated = j->l.source;
+  if (j->frontend->mark_source && translated->length >= (1u << 20)) {
+    size_t words = (translated->length - 1) / 32 + 1;
+    uint32_t *marks = source_alloc(translated->arena, words * sizeof *marks);
+    j->frontend->mark_source(translated->text, translated->length, java_marks, marks);
+    j->source_marks = marks;
+  }
+  next(j);
+  inspect_selectors(j);
+  if (!j->prints) {
+    j->prints = 1;
+    write_word(j, "import { print as $println } from \"ziran\";");
+  }
+  if (take(j, "package")) {
+    path(j, 0);
+  }
+  module_graph(j);
+  while (take(j, "import")) {
+    path(j, 1);
+  }
+  written_names(j);
+  wildcard_types(j);
+  qualified_imports(j);
+  scan_units(j);
+  if (j->l.token.kind == TOK_END) {
+    error(j, "expected class or interface");
+  }
+  while (j->l.token.kind != TOK_END) {
+    modifiers(j);
+    if (take(j, ";")) {
+      continue;
+    }
+    if (take(j, "@")) {
+      annotation_interface(j);
+      if (j->class_objects) {
+        class_object(j, j->declared_types->name);
+      }
+      continue;
+    }
+    class_declaration(j, NULL, 0, NULL, 0);
+  }
+}
+
 static Node *java_parse(Frontend *frontend, Source *source, const char **files,
                         size_t count, int entry) {
   (void)files, (void)count, (void)entry;
@@ -6794,46 +7068,20 @@ static Node *java_parse(Frontend *frontend, Source *source, const char **files,
             .normalized = normalized,
             .libraries = &(Libraries){0},
             .spelled = &(Spellings){0}};
-  unicode_input(&j);
-  Source *translated = j.l.source;
-  if (frontend->mark_source && translated->length >= (1u << 20)) {
-    size_t words = (translated->length - 1) / 32 + 1;
-    uint32_t *marks = source_alloc(translated->arena, words * sizeof *marks);
-    frontend->mark_source(translated->text, translated->length, java_marks, marks);
-    j.source_marks = marks;
-  }
-  next(&j);
-  Lexer tokens = j.l;
-  inspect_selectors(&j);
-  write_word(&j, "import { print as $println } from \"ziran\";");
-  if (take(&j, "package")) {
-    path(&j, 0);
-  }
-  module_graph(&j);
-  while (take(&j, "import")) {
-    path(&j, 1);
-  }
-  wildcard_types(&j);
-  qualified_imports(&j);
-  scan_units(&j);
-  if (j.l.token.kind == TOK_END) {
-    error(&j, "expected class or interface");
-  }
-  while (j.l.token.kind != TOK_END) {
-    modifiers(&j);
-    if (take(&j, ";")) {
-      continue;
+  JavaFile *file = java_file(&j, source->path);
+  if (file && file->size > 1) {
+    j.group = file->leader;
+    if (file == j.group) {
+      compile_group(&j, parent);
+    } else {
+      pass_on(&j, file);
     }
-    if (take(&j, "@")) {
-      annotation_interface(&j);
-      if (j.class_objects) {
-        class_object(&j, j.declared_types->name);
-      }
-      continue;
-    }
-    class_declaration(&j, NULL, 0, NULL, 0);
+  } else {
+    java_translate(&j);
   }
-  if (j.entry && !j.redirect && !frontend->modules->next) {
+  if (j.entry && !j.group && !j.redirect && !frontend->modules->next) {
+    Lexer tokens = {.source = j.l.source, .rules = &java_lexer_rules};
+    lex_next(&tokens);
     Node *program = print_entry(&j, tokens);
     if (program) {
       source_finish_diagnostics(&scratch);
@@ -6856,8 +7104,10 @@ static Node *java_parse(Frontend *frontend, Source *source, const char **files,
   for (Name *literal = j.literals; literal; literal = literal->next) {
     android_type_test(&j, literal->name);
   }
-  package_imports(&j);
-  library_imports(&j);
+  if (!j.group) {
+    package_imports(&j);
+    library_imports(&j);
+  }
   archive_prepare(&j);
   xml_prepare(&j);
   if (j.logging) {
@@ -7236,6 +7486,12 @@ static Node *java_parse(Frontend *frontend, Source *source, const char **files,
   if (j.objects) {
     wrap(&j, 0, objects_support, "");
   }
+  if (j.formats) {
+    wrap(&j, 0, format_support, "");
+  }
+  if (j.comparisons) {
+    wrap(&j, 0, compare_support, "");
+  }
   if (j.network_values) {
     wrap(&j, 0, jvm_network_value_support, "");
   }
@@ -7277,6 +7533,7 @@ static Node *java_parse(Frontend *frontend, Source *source, const char **files,
                                                : jvm_jdk_profile(),
          "");
   }
+  keep_global_names(&j, j.helpers);
   source_finish_diagnostics(&scratch);
   const char *text =
       input.arena == &scratch ? source_text(parent, j.buffer, j.length) : j.buffer;

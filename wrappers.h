@@ -117,6 +117,67 @@ static const char *wrapper_call(Java *j) {
   return i == 1 || !strcmp(op, "toUnsignedLong") ? "number" : "int";
 }
 
+/* Integer.MAX_VALUE and its like. Long.MAX_VALUE is missing, as a number cannot hold
+ * it. */
+static const char *wrapper_constant(Java *j) {
+  static const char *const constants[][4] = {
+      {"Integer", "MAX_VALUE", "2147483647", "int"},
+      {"Integer", "MIN_VALUE", "(-2147483648)", "int"},
+      {"Integer", "SIZE", "32", "int"},
+      {"Integer", "BYTES", "4", "int"},
+      {"Long", "SIZE", "64", "int"},
+      {"Long", "BYTES", "8", "int"},
+      {"Short", "MAX_VALUE", "32767", "short"},
+      {"Short", "MIN_VALUE", "(-32768)", "short"},
+      {"Short", "SIZE", "16", "int"},
+      {"Short", "BYTES", "2", "int"},
+      {"Byte", "MAX_VALUE", "127", "byte"},
+      {"Byte", "MIN_VALUE", "(-128)", "byte"},
+      {"Byte", "SIZE", "8", "int"},
+      {"Byte", "BYTES", "1", "int"},
+      {"Character", "MAX_VALUE", "65535", "char"},
+      {"Character", "MIN_VALUE", "0", "char"},
+      {"Float", "MAX_VALUE", "3.4028234663852886e38", "float"},
+      {"Float", "MIN_VALUE", "1.401298464324817e-45", "float"},
+      {"Float", "MIN_NORMAL", "1.1754943508222875e-38", "float"},
+      {"Float", "POSITIVE_INFINITY", "Infinity", "float"},
+      {"Float", "NEGATIVE_INFINITY", "(-Infinity)", "float"},
+      {"Float", "NaN", "NaN", "float"},
+      {"Float", "SIZE", "32", "int"},
+      {"Float", "BYTES", "4", "int"},
+      {"Double", "MAX_VALUE", "1.7976931348623157e308", "double"},
+      {"Double", "MIN_VALUE", "5e-324", "double"},
+      {"Double", "MIN_NORMAL", "2.2250738585072014e-308", "double"},
+      {"Double", "POSITIVE_INFINITY", "Infinity", "double"},
+      {"Double", "NEGATIVE_INFINITY", "(-Infinity)", "double"},
+      {"Double", "NaN", "NaN", "double"},
+      {"Double", "SIZE", "64", "int"},
+      {"Double", "BYTES", "8", "int"},
+      {"Boolean", "TRUE", "true", "Boolean"},
+      {"Boolean", "FALSE", "false", "Boolean"}};
+  Lexer look = j->l;
+  const char *class = look.token.text;
+  if (look.token.kind != TOK_NAME || !unboxed_kind(j, class) ||
+      lookup(j->locals, class) || lookup(j->members, class)) {
+    return NULL;
+  }
+  lex_next(&look);
+  if (!token_take(&look, ".")) {
+    return NULL;
+  }
+  for (size_t i = 0; i < sizeof constants / sizeof *constants; i++) {
+    if (!strcmp(class, constants[i][0]) && token_is(&look, constants[i][1])) {
+      next(j);
+      next(j);
+      next(j);
+      j->boxes |= !strcmp(class, "Boolean");
+      write_word(j, constants[i][2]);
+      return constants[i][3];
+    }
+  }
+  return NULL;
+}
+
 static const char box_values[] =
     "function "
     "$boxCompare(t:string,a:any,b:any):number{if(t==='Byte'||t==='Short'||t==='"
@@ -147,15 +208,16 @@ static const char wrapper_support[] =
     "'){radix=16;i++;}else "
     "if(s.charAt(i)==='0'&&i+1<s.length){i++;radix=8;if(s.charAt(i)==='x'||s.charAt(i)="
     "=='X'){radix=16;i++;}}} "
-    "if(i===s.length||radix<2||radix>36||neg&&unsigned)throw new "
-    "Error('NumberFormatException');const "
+    "const bad=():never=>{throw new "
+    "Error('NumberFormatException: For input string: \"'+s+'\"'+"
+    "(radix===10?'':' under radix '+radix));}; "
+    "if(i===s.length||radix<2||radix>36||neg&&unsigned)bad();const "
     "limit=width===64?9007199254740991:unsigned?4294967295:width===32?2147483648:width="
     "==16?32768:128; "
     "let n=0;for(;i<s.length;i++){const x=s.charCodeAt(i);const "
     "d=x>=48&&x<=57?x-48:x>=65&&x<=90?x-55:x>=97&&x<=122?x-87:-1;if(d<0||d>=radix)"
-    "throw new "
-    "Error('NumberFormatException');n=n*radix+d;if(n>limit||(!unsigned&&!neg&&width!=="
-    "64&&n===limit))throw new Error('NumberFormatException');}if(neg)n=-n;return "
+    "bad();n=n*radix+d;if(n>limit||(!unsigned&&!neg&&width!=="
+    "64&&n===limit))bad();}if(neg)n=-n;return "
     "width===32?n|0:n;} "
     "function "
     "$boxDigits(n:number,base:number,unsigned:boolean,width:number):string{if(base<2||"
@@ -212,7 +274,8 @@ static const char wrapper_support[] =
     "if(op==='new'||op==='decode'||op==='valueOf'||op.startsWith('parse')){ "
     "let v=x;if(truth)v=typeof x==='string'?x.toLowerCase()==='true':x===true; "
     "else if(floating){v=Number(x);if(v!==v&&x!=='NaN'&&typeof x==='string')throw new "
-    "Error('NumberFormatException');if(t==='Float')v=$javaF32(v);} "
+    "Error('NumberFormatException: '+(x.trim()===''?'empty String':"
+    "'For input string: \"'+x+'\"'));if(t==='Float')v=$javaF32(v);} "
     "else if(typeof x==='string'){const range=args.length===4;const "
     "s=range?x.substring(y,args[2]):x;v=$boxInt(s,range?args[3]:args.length===2?y:10,"
     "width,op.startsWith('parseUnsigned'),op==='decode');} "

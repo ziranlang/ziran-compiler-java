@@ -1,0 +1,88 @@
+/* ---- Classes of the JDK that come as Java source ---- */
+
+/* The folder library/ holds classes of java.util as Java source, which a program
+ * compiles like its own files. Another implementation in this frontend covers far
+ * more of java.util, for strings only and with types of the JDK around it. A file
+ * that needs that one keeps it for all of its collections. */
+
+static const char *library_file(Java *j, const char *name) {
+  if (strncmp(name, "java.util.", 10) || strchr(name + 10, '.')) {
+    return NULL;
+  }
+  const char *root = j->frontend->compiler_root;
+  const char *file =
+      root ? format(j, "%s/src/compiler/frontends/java/library/java/util/%s.java", root,
+                    name + 10)
+           : NULL;
+  HostFileInfo status;
+  return file && !host_stat(file, 1, &status) && status.kind == HOST_FILE ? file : NULL;
+}
+
+static const char *collection_type(const char *owner);
+
+static int needs_jdk_types(Java *j, const char *name) {
+  if (!strncmp(name, "java.util.", 10) &&
+      (!strchr(name + 10, '.') || !strncmp(name + 10, "function.", 9))) {
+    return collection_type(name) && !library_file(j, name);
+  }
+  static const char *const other[] = {"java.",    "javax.",   "jdk.",    "com.sun.",
+                                      "org.w3c.", "org.xml.", "android."};
+  for (size_t i = 0; i < sizeof other / sizeof *other; i++) {
+    if (!strncmp(name, other[i], strlen(other[i]))) {
+      return strncmp(name, "java.lang.", 10) && strncmp(name, "java.io.", 8);
+    }
+  }
+  return 0;
+}
+
+/* Whether the collections of this file come from library/. */
+static int uses_library(Java *j) {
+  if (j->library_sources) {
+    return j->library_sources == 1;
+  }
+  j->library_sources = 1;
+  Lexer look = {.source = j->l.source, .rules = &java_lexer_rules};
+  lex_next(&look);
+  while (look.token.kind != TOK_END) {
+    int imported = token_is(&look, "import"), member = token_is(&look, ".");
+    lex_next(&look);
+    if (imported) {
+      token_take(&look, "static");
+      const char *name = "";
+      while (look.token.kind != TOK_END && !token_is(&look, ";")) {
+        name = format(j, "%s%s", name, token_is(&look, ".") ? "." : look.token.text);
+        lex_next(&look);
+      }
+      if (needs_jdk_types(j, name)) {
+        j->library_sources = 2;
+      }
+    } else if (!member && (token_is(&look, "java") || token_is(&look, "javax"))) {
+      /* A class of the JDK that is written with its package. */
+      const char *name = look.token.text;
+      Lexer part = look;
+      lex_next(&part);
+      while (token_take(&part, ".") && part.token.kind == TOK_NAME) {
+        name = format(j, "%s.%s", name, part.token.text);
+        if (*part.token.text >= 'A' && *part.token.text <= 'Z') {
+          j->library_sources = needs_jdk_types(j, name) ? 2 : j->library_sources;
+          break;
+        }
+        lex_next(&part);
+      }
+    } else if (member &&
+               (token_is(&look, "stream") || token_is(&look, "parallelStream") ||
+                token_is(&look, "spliterator"))) {
+      Lexer call = look;
+      lex_next(&call);
+      if (token_is(&call, "(")) {
+        j->library_sources = 2;
+      }
+    }
+  }
+  return j->library_sources == 1;
+}
+
+/* The name of an imported class. A "$" marks one that library/ declares. */
+static const char *shipped_class(Java *j, const char *name) {
+  return library_file(j, name) && uses_library(j) ? format(j, "$%s", name) : name;
+}

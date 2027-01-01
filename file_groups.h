@@ -1,0 +1,294 @@
+/* ---- Files that refer to each other ---- */
+
+/* Java classes may use each other across files in any order. Modules may not, so the
+ * files of such a group become one module, that of the first file by name. The
+ * others only pass its classes on. */
+typedef struct JavaFile {
+  struct JavaFile *next, *leader;
+  struct JavaFile *first, *member; /* A group in the order of its classes. */
+  const char *file;
+  unsigned index, low, size;
+  int stacked, placed;
+} JavaFile;
+
+static JavaFile *known_file(Java *j, const char *file) {
+  JavaFile *known = j->frontend->java_files;
+  while (known && strcmp(known->file, file)) {
+    known = known->next;
+  }
+  return known;
+}
+
+static void add_file(Java *j, Name **files, const char *file, const char *from) {
+  if (file && strcmp(file, from) && !lookup(*files, file)) {
+    declare(j, files, file, NULL, 0);
+  }
+}
+
+/* The other files whose classes a file names. */
+static Name *used_files(Java *j, const char *file) {
+  Java *unit = file_header(j, file);
+  Name *files = NULL, *seen = NULL;
+  for (Name *class = unit->declared_types; class; class = class->next) {
+    add_file(j, &files, class->type ? class_file(unit, class->name) : NULL, file);
+  }
+  for (int selector = 0; unit->l.token.kind != TOK_END;) {
+    const char *name = unit->l.token.text;
+    if (unit->l.token.kind == TOK_NAME && !selector && *name >= 'A' && *name <= 'Z' &&
+        !lookup(seen, name)) {
+      declare(j, &seen, name, NULL, 0);
+      add_file(j, &files, class_file(unit, name), file);
+    }
+    selector = token_is(&unit->l, ".");
+    lex_next(&unit->l);
+  }
+  return files;
+}
+
+/* Put the files with base classes and values of static fields first. */
+static void place_file(Java *j, JavaFile *file, JavaFile ***last) {
+  if (file->placed) {
+    return;
+  }
+  file->placed = 1;
+  Java *unit = source_file(j, file->file);
+  Name *needs = NULL;
+  for (Name *class = unit->units; class; class = class->next) {
+    if (class->base) {
+      const char *base = piece(j, class->base, strcspn(class->base, "<$"));
+      add_file(j, &needs, class_file(unit, base), file->file);
+    }
+    for (Name *name = class->static_names; name; name = name->next) {
+      add_file(j, &needs, class_file(unit, name->name), file->file);
+    }
+  }
+  for (Name *need = needs; need; need = need->next) {
+    JavaFile *other = known_file(j, need->name);
+    if (other && other->leader == file->leader) {
+      place_file(j, other, last);
+    }
+  }
+  **last = file;
+  *last = &file->member;
+}
+
+static void close_group(Java *j, JavaFile *node, JavaFile **stack) {
+  JavaFile *sorted = NULL, *file;
+  unsigned size = 0;
+  do {
+    file = *stack;
+    *stack = file->member;
+    file->stacked = 0;
+    size++;
+    JavaFile **at = &sorted;
+    while (*at && strcmp((*at)->file, file->file) < 0) {
+      at = &(*at)->member;
+    }
+    file->member = *at;
+    *at = file;
+  } while (file != node);
+  if (size == 1) {
+    return;
+  }
+  JavaFile **files = source_alloc(j->l.source->arena, size * sizeof *files);
+  unsigned n = 0;
+  for (file = sorted; file; file = file->member) {
+    files[n++] = file;
+  }
+  JavaFile *leader = files[0], **last = &leader->first;
+  for (unsigned i = 0; i < size; i++) {
+    files[i]->leader = leader;
+    files[i]->size = size;
+    files[i]->member = NULL;
+  }
+  for (unsigned i = 0; i < size; i++) {
+    place_file(j, files[i], &last);
+  }
+}
+
+static JavaFile *visit_file(Java *j, const char *file, JavaFile **stack,
+                            unsigned *count) {
+  Arena *arena = &j->frontend->arena;
+  JavaFile *node = source_alloc(arena, sizeof *node);
+  ++*count;
+  *node = (JavaFile){.next = j->frontend->java_files,
+                     .leader = node,
+                     .member = *stack,
+                     .file = source_text(arena, file, strlen(file)),
+                     .index = *count,
+                     .low = *count,
+                     .size = 1,
+                     .stacked = 1};
+  j->frontend->java_files = *stack = node;
+  for (Name *use = used_files(j, file); use; use = use->next) {
+    JavaFile *other = known_file(j, use->name);
+    if (!other) {
+      other = visit_file(j, use->name, stack, count);
+      node->low = other->low < node->low ? other->low : node->low;
+    } else if (other->stacked) {
+      node->low = other->index < node->low ? other->index : node->low;
+    }
+  }
+  if (node->low == node->index) {
+    close_group(j, node, stack);
+  }
+  return node;
+}
+
+static JavaFile *java_file(Java *j, const char *file) {
+  JavaFile *known = known_file(j, file), *stack = NULL;
+  unsigned count = 0;
+  HostFileInfo status;
+  if (known || host_stat(file, 1, &status) || status.kind != HOST_FILE) {
+    return known;
+  }
+  return visit_file(j, file, &stack, &count);
+}
+
+static int same_group(Java *j, const char *file) {
+  JavaFile *known = j->group ? known_file(j, file) : NULL;
+  return known && known->leader == j->group;
+}
+
+static void write_import(Java *j, const char *simple, const char *target, int runtime);
+
+/* An import of any file in a group is one of its module, and one import is enough
+ * for all files of a group. */
+static void emit_import(Java *j, const char *simple, const char *target, int runtime) {
+  size_t length = strlen(target);
+  if (j->normalized && length > 5 && !strcmp(target + length - 5, ".java")) {
+    JavaFile *file = java_file(j, target);
+    if (same_group(j, target)) {
+      return;
+    }
+    target = file ? file->leader->file : target;
+  }
+  if (!j->group || !j->normalized) {
+    write_import(j, simple, target, runtime);
+    return;
+  }
+  const char *alias = strstr(simple, " as "), *local = alias ? alias + 4 : simple;
+  Name *known = lookup(j->group_imports, local);
+  if (known && (strcmp(known->type, target) || strcmp(known->base, simple))) {
+    error(j, format(j, "files that refer to each other import two classes named %s",
+                    local));
+  }
+  if (!known) {
+    declare(j, &j->group_imports, local, target, 0);
+    known = j->group_imports;
+    known->base = simple;
+  }
+  known->used |= runtime;
+}
+
+/* Forget the names of the last file, but keep the text and the helpers it needs. */
+static void start_file(Java *j, Source *original) {
+  Source *input = source_alloc(j->l.source->arena, sizeof *input);
+  *input = *original;
+  input->arena = j->l.source->arena;
+  j->l = (Lexer){.source = input, .rules = &java_lexer_rules};
+  j->original = original;
+  j->spelled = source_alloc(input->arena, sizeof *j->spelled);
+  *j->spelled = (Spellings){0};
+  j->package = j->owner = j->entry = j->view = j->result = j->expected = NULL;
+  j->members = j->locals = j->declared_types = j->type_parameters = NULL;
+  j->bound_types = j->units = j->own_names = j->last_class = j->chosen = NULL;
+  j->imports = j->static_imports = j->patterns = j->qualified = NULL;
+  j->descriptor = j->annotations = j->import_aliases = NULL;
+  j->references = NULL;
+  j->module = j->modules = NULL;
+  j->escapes = NULL;
+  j->source_marks = NULL;
+  j->escape_count = j->consumed = 0;
+  j->library_sources = 0;
+  j->last = (Token){0};
+}
+
+static void gather(Java *j, Name **all, const Name *names) {
+  for (; names; names = names->next) {
+    declare(j, all, names->name, names->type, names->is_static);
+    Name copy = *names, *to = *all;
+    copy.next = to->next;
+    copy.index = to->index;
+    copy.unindexed = to->unindexed;
+    *to = copy;
+  }
+}
+
+static int has_entry(Java *unit, const char *method, const char **owner) {
+  for (Name *class = unit->units; class; class = class->next) {
+    Name *found = lookup(class->members, method);
+    if (found && found->is_method && found->is_static) {
+      *owner = class->name;
+      return 1;
+    }
+  }
+  return 0;
+}
+
+static void java_translate(Java *j);
+
+/* Compile a group into the module of its first file. */
+static void compile_group(Java *j, Arena *parent) {
+  Name *units = NULL, *types = NULL, *entries = NULL;
+  const char *entry = NULL, *view = NULL;
+  Source *own = j->original;
+  for (JavaFile *file = j->group->first; file; file = file->member) {
+    Source *original = own;
+    if (file != j->group) {
+      original = source_alloc(parent, sizeof *original);
+      *original = (Source){.path = file->file, .arena = parent};
+      original->text = frontend_read_source(j->frontend, file->file, &original->length);
+    }
+    start_file(j, original);
+    java_translate(j);
+    package_imports(j);
+    library_imports(j);
+    for (Name *class = j->units; class; class = class->next) {
+      if (lookup(units, class->name)) {
+        error(j,
+              format(j, "files that refer to each other declare two classes named %s",
+                     class->name));
+      }
+    }
+    gather(j, &units, j->units);
+    gather(j, &types, j->declared_types);
+    if (file == j->group) {
+      entry = j->entry;
+      view = j->view;
+    } else if (j->entry) {
+      declare(j, &entries, j->entry, "main", 0);
+    } else if (j->view) {
+      declare(j, &entries, j->view, "zx_view", 0);
+    }
+  }
+  for (; entries; entries = entries->next) {
+    int starts = !strcmp(entries->type, "main");
+    write_word(j, format(j, "export function $%s$%s() { return %s.%s(%s); %s }",
+                         entries->type, entries->name, entries->name, entries->type,
+                         starts ? "[]" : "",
+                         starts && j->threads ? "$finishThreads();" : ""));
+  }
+  j->units = units;
+  j->declared_types = types;
+  j->entry = entry;
+  j->view = view;
+  for (Name *import = j->group_imports; import; import = import->next) {
+    write_import(j, import->base, import->type, import->used);
+  }
+}
+
+/* The module of any other file of a group. */
+static void pass_on(Java *j, JavaFile *file) {
+  const char *const methods[] = {"main", "zx_view"};
+  const char *leader = file->leader->file, *owner;
+  write_word(j, format(j, "export * from \"%s\";", leader));
+  for (int i = 0; i < 2; i++) {
+    if (has_entry(source_file(j, file->file), methods[i], &owner)) {
+      const char *name = format(j, "$%s$%s", methods[i], owner);
+      write_import(j, name, leader, 1);
+      write_word(j,
+                 format(j, "export function %s() { return %s(); }", methods[i], name));
+    }
+  }
+}

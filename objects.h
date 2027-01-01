@@ -40,6 +40,14 @@ static const char *objects_call(Java *j) {
 }
 
 static const char objects_support[] =
+    /* An object without an own hashCode keeps the number it gets here. */
+    "let $identities:WeakMap<object,number>|null=null;let $identityCount=0;"
+    "function $identity(a:any):number{if($identities===null)$identities=new "
+    "WeakMap<object,number>();"
+    "const known=$identities;"
+    "let hash=known.get(a);if(hash===undefined){"
+    "$identityCount=($identityCount+0x3c6ef35f)&0x7fffffff;"
+    "hash=$identityCount;known.set(a,hash);}return hash;} "
     "function $objectEqual(a:any,b:any,deep:boolean):boolean{if(a===b)return "
     "true;if(a===null||b===null)return "
     "false;if(deep&&Array.isArray(a)&&Array.isArray(b)){if(a.length!==b.length)return "
@@ -48,7 +56,8 @@ static const char objects_support[] =
     "function $objectHash(a:any):number{if(a===null)return 0;if(typeof "
     "a==='boolean')return a?1231:1237;if(typeof a==='number')return a|0;if(typeof "
     "a==='string'){let h=0;for(let "
-    "i=0;i<a.length;i++)h=(31*h+a.charCodeAt(i))|0;return h;}return a.hashCode();} "
+    "i=0;i<a.length;i++)h=(31*h+a.charCodeAt(i))|0;return h;}"
+    "return typeof a.hashCode==='function'?a.hashCode():$identity(a);} "
     "function $objectText(a:any):string{"
     "if(a===null)throw new Error('NullPointerException');return String(a);} "
     "function $objectStatic(op:string,...args:any[]):any{const x=args[0];const "

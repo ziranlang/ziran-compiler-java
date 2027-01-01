@@ -90,6 +90,8 @@ static void convert(Java *j, size_t start, const char *target, const char *from)
 /* A method of the boxed value written since START, whose name has been read. */
 static const char *boxed_member(Java *j, size_t start, const char *kind,
                                 const char *name) {
+  const char *object = box_object(j, kind), *receiver = kind;
+  kind = object ? object : kind;
   const char *plain = unboxed_kind(j, kind);
   static const char *const values[][2] = {
       {"intValue", "int"},       {"floatValue", "float"},    {"longValue", "long"},
@@ -111,7 +113,7 @@ static const char *boxed_member(Java *j, size_t start, const char *kind,
     return NULL;
   }
   next(j);
-  unbox(j, start, kind);
+  unbox(j, start, receiver);
   real = !strcmp(plain, "float") || !strcmp(plain, "double");
   if (value) {
     const char *target = values[value - 1][1];

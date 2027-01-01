@@ -129,6 +129,11 @@ static const char *binary_name(Java *j, const char *name) {
   if (sdk) {
     return sdk->binary;
   }
+  const Name *class = class_of(j, name);
+  if (class && class->home) {
+    const char *package = class->home->package;
+    return package ? format(j, "%s.%s", package, class->name) : class->name;
+  }
   Name *descriptor = reified_declaration(j, name);
   if (descriptor && descriptor->type) {
     return descriptor->type;
@@ -141,6 +146,15 @@ static const char *binary_name(Java *j, const char *name) {
     return format(j, "java.lang.%s", name);
   }
   return j->package ? format(j, "%s.%s", j->package, name) : name;
+}
+
+/* The description of a nested class has its name with points. */
+static const SdkType *described_class(Java *j, const char *name) {
+  char *canonical = (char *)format(j, "%s", name);
+  for (char *p = canonical; *p; p++) {
+    *p = *p == '$' ? '.' : *p;
+  }
+  return sdk_type_info(j, canonical);
 }
 
 static const char *class_object(Java *j, const char *name) {
@@ -306,6 +320,9 @@ static void emit_class_objects(Java *j) {
     const SdkType *sdk = sdk_type_info(j, name);
     if (!sdk) {
       sdk = sdk_type_info(j, item->name);
+    }
+    if (!sdk && !strncmp(name, "java.util.", 10)) {
+      sdk = described_class(j, name);
     }
     const char *test =
         code ? "false"

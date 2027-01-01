@@ -5,6 +5,9 @@
 static const char long_support[] =
     "function $longOf(r:bigint):number{const b=BigInt.asIntN(64,r);const n=Number(b);"
     "if(BigInt(n)!==b)throw new Error('long outside exact numeric range');return n;} "
+    "function $toLong(a:number):number{if(a!==a)return 0;const n=Math.trunc(a)+0;"
+    "if(!Number.isSafeInteger(n)&&BigInt(n)!==BigInt.asIntN(64,BigInt(n)))"
+    "throw new Error('long outside exact numeric range');return n;} "
     "function $longMul(a:number,b:number):number{const r=a*b;"
     "return Number.isSafeInteger(r)?r:$longOf(BigInt(a)*BigInt(b));} "
     "function $longDiv(a:number,b:number):number{"

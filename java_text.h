@@ -91,6 +91,12 @@ static const char *java_text_call(Java *j) {
   if (i == 2 && strcmp(op, "compare")) {
     return NULL;
   }
+  if (!make && i == 1 && !strcmp(op, "format")) {
+    while (j->l.token.start < look.token.start) {
+      next(j);
+    }
+    return format_call(j);
+  }
   if (!make && i == 1 && strcmp(op, "copyValueOf") && strcmp(op, "valueOf") &&
       strcmp(op, "join")) {
     return NULL;
@@ -120,6 +126,11 @@ static const char *java_text_call(Java *j) {
 
 static const char *java_text_method(Java *j, size_t start, const char *name,
                                     int sequence) {
+  if (!sequence && !strcmp(name, "formatted") && token_is(&j->l, "(")) {
+    wrap(j, start, "$javaFormat(", "");
+    next(j);
+    return format_arguments(j, !token_is(&j->l, ")"));
+  }
   if (!sequence && (!strcmp(name, "matches") || !strcmp(name, "split") ||
                     !strcmp(name, "splitWithDelimiters") ||
                     !strcmp(name, "replaceAll") || !strcmp(name, "replaceFirst"))) {

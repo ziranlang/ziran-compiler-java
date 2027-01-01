@@ -1,5 +1,35 @@
 /* ---- Methods of java.lang.Object and java.lang.System ---- */
 
+/* Strings, numbers and booleans have the order of their classes. */
+static const char compare_support[] =
+    "function $javaCompare(a:any,b:any):number{"
+    "if(a===null||b===null)throw new Error('NullPointerException');"
+    "if(typeof a==='string'){const n=Math.min(a.length,b.length);"
+    "for(let i=0;i<n;i++){const d=a.charCodeAt(i)-b.charCodeAt(i);if(d!==0)return d;}"
+    "return a.length-b.length;}"
+    "if(typeof a==='object')return a.compareTo(b);return a<b?-1:a>b?1:0;} ";
+
+static const char *comparable_member(Java *j, size_t start, const char *kind,
+                                     const char *name) {
+  const Name *parameter = lookup(j->type_parameters, kind);
+  const char *bound = parameter ? parameter->type : kind;
+  if (strcmp(name, "compareTo") || !token_is(&j->l, "(") || !bound ||
+      !comparable_kind(j, bound)) {
+    return NULL;
+  }
+  next(j);
+  j->comparisons = 1;
+  write_word(j, ",");
+  size_t at = j->length;
+  const char *given = operation(j, 2);
+  if (box_object(j, given)) {
+    unbox(j, at, given);
+  }
+  expect(j, ")");
+  wrap(j, start, "$javaCompare(", ")");
+  return "int";
+}
+
 /* A method that every object has, for a value written since START. */
 static const char *object_member(Java *j, size_t start, const char *kind,
                                  const char *name) {
@@ -9,8 +39,9 @@ static const char *object_member(Java *j, size_t start, const char *kind,
   }
   if (strcmp(kind, "Object") && !lookup(j->type_parameters, kind)) {
     const Name *class = class_of(j, kind);
-    if (!class || class->prefix || class->is_interface || class->is_record ||
-        class->is_enum || find_member(j, kind, name, 1)) {
+    if (!class || class->prefix || class->is_record || class->is_enum ||
+        (class->is_interface && !class->home && !class->members) ||
+        find_member(j, kind, name, 1)) {
       return NULL;
     }
   }

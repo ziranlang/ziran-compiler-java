@@ -190,6 +190,17 @@ static const JavaFn *function_type(const char *type) {
   return NULL;
 }
 
+/* The length of a type argument, up to the comma or bracket that ends it. */
+static size_t argument_length(const char *p) {
+  unsigned depth = 0;
+  size_t n = 0;
+  for (; p[n] && (depth || !strchr(",>", p[n])); n++) {
+    depth += p[n] == '<';
+    depth -= p[n] == '>';
+  }
+  return n;
+}
+
 static const char *fn_arg(Java *j, const char *decl, const char *value) {
   if (value && !strcmp(value, "long")) {
     return "number";
@@ -201,14 +212,15 @@ static const char *fn_arg(Java *j, const char *decl, const char *value) {
   if (!p) {
     return "Object";
   }
+  p++;
   for (int i = 0; i < value[1] - '0'; i++) {
-    p = strchr(p + 1, ',');
-    if (!p) {
+    p += argument_length(p);
+    if (*p != ',') {
       return "Object";
     }
+    p++;
   }
-  p++;
-  const char *type = source_text(j->l.source->arena, p, strcspn(p, ",>"));
+  const char *type = source_text(j->l.source->arena, p, argument_length(p));
   return !strcmp(type, "string") ? "String" : type;
 }
 

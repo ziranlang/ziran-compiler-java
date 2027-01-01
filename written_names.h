@@ -1,0 +1,115 @@
+/* ---- Classes written with their package ----
+ * A program can write java.util.List without an import, often because its List is
+ * another class. Each such name becomes the name that the class has in this source, in
+ * a copy of the text that keeps every position. */
+
+/* Whether the source declares a class SIMPLE itself. */
+static int declares_class(Java *j, const char *simple) {
+  for (Lexer look = j->l; look.token.kind != TOK_END;) {
+    int declares = token_is(&look, "class") || token_is(&look, "interface") ||
+                   token_is(&look, "enum") || token_is(&look, "record");
+    lex_next(&look);
+    if (declares && token_is(&look, simple)) {
+      return 1;
+    }
+  }
+  return 0;
+}
+
+static Name *written_class(Java *j, const char *qualified, const char *simple,
+                           size_t at) {
+  const char *file = source_import(j, qualified, at);
+  return file ? lookup(source_file(j, file)->units, simple)
+              : library_class(j, qualified);
+}
+
+/* The name of an interface of the JDK in the head of a class, which needs no source. */
+static const char *written_interface(Java *j, const char *qualified, const char *simple,
+                                     size_t at) {
+  if (declares_class(j, simple)) {
+    return NULL;
+  }
+  Name *declared = lookup(j->declared_types, simple);
+  if (declared) {
+    return declared->type && !strcmp(declared->type, qualified) ? simple : NULL;
+  }
+  if (!strncmp(qualified, "java.lang.", 10) &&
+      qualified + 10 == strstr(qualified, simple)) {
+    return simple;
+  }
+  if (!function_type(qualified)) {
+    return NULL;
+  }
+  Name *members = NULL;
+  binding(j, qualified, simple, at, &members);
+  declare(j, &j->declared_types, simple, qualified, 0);
+  j->declared_types->members = members;
+  return simple;
+}
+
+static void written_names(Java *j) {
+  char *text = NULL;
+  Name *known = NULL;
+  int member = 0, head = 0;
+  for (Lexer look = j->l; look.token.kind != TOK_END;) {
+    Token first = look.token;
+    lex_next(&look);
+    if (first.kind == TOK_NAME &&
+        (!strcmp(first.text, "extends") || !strcmp(first.text, "implements"))) {
+      head = 1;
+    } else if (first.kind == TOK_OPERATOR && strchr("{;(", *first.text)) {
+      head = 0;
+    }
+    if (member || first.kind != TOK_NAME || *first.text < 'a' || *first.text > 'z' ||
+        !token_is(&look, ".")) {
+      member = first.kind == TOK_OPERATOR && !strcmp(first.text, ".");
+      continue;
+    }
+    const char *qualified = first.text, *simple = NULL;
+    size_t end = 0;
+    while (!simple && token_take(&look, ".") && look.token.kind == TOK_NAME &&
+           strlen(qualified) < 400) {
+      const char *part = look.token.text;
+      qualified = format(j, "%s.%s", qualified, part);
+      simple = *part >= 'A' && *part <= 'Z' ? part : NULL;
+      end = look.token.end;
+      lex_next(&look);
+    }
+    if (!simple || strchr(qualified, '.') + 1 == strstr(qualified, simple)) {
+      continue;
+    }
+    Name *seen = lookup(known, qualified);
+    if (!seen) {
+      declare(j, &known, qualified, NULL, 0);
+      seen = known;
+      Name *class = written_class(j, qualified, simple, first.start);
+      if (class && declares_class(j, simple)) {
+        declare(j, &j->declared_types, format(j, "$$%s", simple), class->name, 0);
+        import_library(j, class, j->declared_types->name);
+      }
+      seen->type = class ? unaliased(j, library_name(j, class)) : NULL;
+    }
+    if (!seen->type && head) {
+      seen->type = written_interface(j, qualified, simple, first.start);
+    }
+    size_t length = seen->type ? strlen(seen->type) : 0;
+    if (!length || length > end - first.start) {
+      continue;
+    }
+    if (!text) {
+      text = source_text(j->l.source->arena, j->l.source->text, j->l.source->length);
+    }
+    memcpy(text + first.start, seen->type, length);
+    for (size_t i = first.start + length; i < end; i++) {
+      text[i] = text[i] == '\n' ? '\n' : ' ';
+    }
+  }
+  if (text) {
+    Source *source = source_alloc(j->l.source->arena, sizeof *source);
+    *source = *j->l.source;
+    source->text = text;
+    size_t at = j->l.token.start;
+    j->l = (Lexer){.source = source, .rules = &java_lexer_rules, .at = at};
+    lex_next(&j->l);
+  }
+}

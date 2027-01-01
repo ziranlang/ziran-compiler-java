@@ -9,8 +9,11 @@ static const char own_error_support[] =
 /* The errors of the engine, of libraries and of Java each have their own form. */
 static const char error_text_support[] =
     "function $errorName(e:any):string{"
-    "const n:string=typeof e.typeName==='string'?e.typeName:"
+    "let n:string=typeof e.typeName==='string'?e.typeName:"
     "typeof e.name==='string'&&e.name!=='Error'?e.name:e.message;"
+    /* A helper writes 'NumberFormatException: the message'. */
+    "const at=n.indexOf('Exception: ');if(at>0&&n.indexOf(' ')===at+10)"
+    "n=n.substring(0,at+9);"
     "if(n==='Array index out of bounds')return 'ArrayIndexOutOfBoundsException';"
     "if(n==='TypeError')return 'NullPointerException';"
     "if(n.startsWith('stack overflow'))return 'StackOverflowError';"
@@ -18,12 +21,14 @@ static const char error_text_support[] =
     "function $errorMessage(e:any):string|null{"
     "if(typeof e.getMessage==='function')return e.getMessage();"
     "const n=$errorName(e);if(n==='ArithmeticException')return '/ by zero';"
-    "return e.message===undefined||e.message===null||e.message===n?null:e.message;} "
+    "const m=e.message;if(m===undefined||m===null||m===n)return null;"
+    "return m.startsWith(n+': ')?m.substring(n.length+2):m;} "
     "function $errorText(e:any):string{if(e===null)return 'null';"
     "if(typeof e.typeName==='string')return e.toString();"
     "const n=$errorName(e),m=$errorMessage(e);"
     "const full=(n==='GdxRuntimeException'||n==='SerializationException'?"
-    "'com.badlogic.gdx.utils.':'java.lang.')+n;"
+    "'com.badlogic.gdx.utils.':n==='IOException'?'java.io.':"
+    "n.includes('Format')&&n!=='NumberFormatException'?'java.util.':'java.lang.')+n;"
     "return m===null?full:full+': '+m;} ";
 
 /* The simple name of the JDK exception that CLASS extends, directly or not. */
@@ -74,7 +79,8 @@ static int several_catches(Java *j) {
   }
   const Name *import = lookup(j->declared_types, name);
   int known = (import && import->type) ||
-              throwable_type(format(j, "java.lang.%s", name)) || !strcmp(name, "java");
+              throwable_type(format(j, "java.lang.%s", name)) ||
+              !strcmp(name, "java") || !strcmp(name, "javax");
   if (!token_is(&look, "{") || class_of(j, name) || !known ||
       !strcmp(name, "Throwable")) {
     return 1;

@@ -25,6 +25,17 @@ static void startup_calls(Java *j, Lexer look, size_t end) {
   }
 }
 
+/* Remember the classes that the initializers of a class can use. */
+static void static_uses(Java *j, Lexer look, size_t end) {
+  for (; look.token.kind != TOK_END && look.token.start < end; lex_next(&look)) {
+    if (look.token.kind == TOK_NAME && *look.token.text >= 'A' &&
+        *look.token.text <= 'Z' &&
+        !lookup(j->descriptor->static_names, look.token.text)) {
+      declare(j, &j->descriptor->static_names, look.token.text, NULL, 0);
+    }
+  }
+}
+
 static void base_constructor(Java *j);
 
 static Name *source_base_class(Java *j, Name *class) {
