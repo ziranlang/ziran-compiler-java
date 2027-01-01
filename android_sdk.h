@@ -377,8 +377,12 @@ static const char *sdk_expression(Java *j) {
     constant = sdk_field(j, owner, field);
     const char *enumerator = sdk_enum_member(j, owner, field);
     const char *kind = owner;
+    if (!enumerator && !import && !strncmp(owner, "Character.", 10)) {
+      kind = format(j, "java.lang.%s", owner);
+      enumerator = sdk_enum_member(j, kind, field);
+    }
     if (!enumerator) {
-      Name *object = sdk_descriptor(j, format(j, "%s.%s", owner, field));
+      Name *object = sdk_descriptor(j, format(j, "%s.%s", kind, field));
       if (object) {
         enumerator = object->type;
         kind = format(j, "$jdk%s", object->base);

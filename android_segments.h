@@ -20,8 +20,7 @@ static int uses_text_wildcard(Java *j, const char *simple) {
   Lexer scan = j->l;
   int used = 0;
   while (scan.token.kind != TOK_END) {
-    int declaration = token_is(&scan, "class") || token_is(&scan, "interface") ||
-                      token_is(&scan, "record") || token_is(&scan, "enum");
+    int declaration = names_class(&scan);
     lex_next(&scan);
     if (token_is(&scan, simple)) {
       if (declaration) {

@@ -11,7 +11,7 @@ static const char compare_support[] =
 
 static const char *comparable_member(Java *j, size_t start, const char *kind,
                                      const char *name) {
-  const Name *parameter = lookup(j->type_parameters, kind);
+  const Name *parameter = type_variable(j, kind);
   const char *bound = parameter ? parameter->type : kind;
   if (strcmp(name, "compareTo") || !token_is(&j->l, "(") || !bound ||
       !comparable_kind(j, bound)) {
@@ -37,7 +37,7 @@ static const char *object_member(Java *j, size_t start, const char *kind,
   if (!token_is(&j->l, "(") || (call == 3 && strcmp(name, "toString"))) {
     return NULL;
   }
-  if (strcmp(kind, "Object") && !lookup(j->type_parameters, kind)) {
+  if (strcmp(kind, "Object") && !type_variable(j, kind)) {
     const Name *class = class_of(j, kind);
     if (!class || find_member(j, kind, name, 1)) {
       return NULL;

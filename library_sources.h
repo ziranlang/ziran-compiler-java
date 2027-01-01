@@ -24,10 +24,53 @@ static const char *library_path(Java *j, const char *path) {
   return file && !host_stat(file, 1, &status) && status.kind == HOST_FILE ? file : NULL;
 }
 
+static int binds_library(Java *j) {
+  library_class(j, "java.");
+  return j->libraries->classes != NULL;
+}
+
+/* Streams, atomic values and the collections for threads of library/ serve the programs
+ * of a library, whose files pass each other collections. Another program keeps the
+ * types that know all members of the JDK. */
+static int inner_package(const char *name) {
+  return !strncmp(name, "java.util.stream.", 17) ||
+         !strncmp(name, "java.util.concurrent.", 21);
+}
+
+static int newer_class(Java *j, const char *name) {
+  static const char *const names[] = {"Optional",
+                                      "OptionalInt",
+                                      "OptionalLong",
+                                      "OptionalDouble",
+                                      "EnumSet",
+                                      "UUID",
+                                      "IntSummaryStatistics",
+                                      "LongSummaryStatistics",
+                                      "DoubleSummaryStatistics"};
+  if (strncmp(name, "java.util.", 10)) {
+    return 0;
+  }
+  int newer = inner_package(name);
+  for (size_t i = 0; i < sizeof names / sizeof *names; i++) {
+    newer |= !strcmp(name + 10, names[i]);
+  }
+  return newer && !program_binds(j);
+}
+
+/* The file of a class of java.util or of a package in it; nested classes have none. */
 static const char *library_file(Java *j, const char *name) {
-  return strncmp(name, "java.util.", 10) || strchr(name + 10, '.')
-             ? NULL
-             : library_path(j, format(j, "java/util/%s", name + 10));
+  if (strncmp(name, "java.util.", 10) || newer_class(j, name)) {
+    return NULL;
+  }
+  const char *path = "java/util";
+  for (const char *part = name + 9; part; part = strchr(part + 1, '.')) {
+    size_t length = strcspn(part + 1, ".");
+    if (part[length + 1] && part[1] >= 'A' && part[1] <= 'Z') {
+      return NULL;
+    }
+    path = format(j, "%s/%.*s", path, (int)length, part + 1);
+  }
+  return library_path(j, path);
 }
 
 static const char *collection_type(const char *owner);
@@ -48,6 +91,11 @@ static int made_by_library(Java *j, const char *name) {
 }
 
 static int needs_jdk_types(Java *j, const char *name) {
+  if (library_file(j, name) ||
+      (program_binds(j) && (!strcmp(name, "java.util.stream.*") ||
+                            !strcmp(name, "java.util.concurrent.atomic.*")))) {
+    return 0;
+  }
   if (!strncmp(name, "java.util.", 10) &&
       (!strchr(name + 10, '.') || !strncmp(name + 10, "function.", 9))) {
     return collection_type(name) && !library_file(j, name);
@@ -101,8 +149,9 @@ static int uses_library(Java *j) {
         lex_next(&part);
       }
     } else if (member &&
-               (token_is(&look, "stream") || token_is(&look, "parallelStream") ||
-                token_is(&look, "spliterator"))) {
+               (token_is(&look, "spliterator") ||
+                ((token_is(&look, "stream") || token_is(&look, "parallelStream")) &&
+                 !program_binds(j)))) {
       Lexer call = look;
       lex_next(&call);
       if (token_is(&call, "(")) {

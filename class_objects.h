@@ -16,17 +16,15 @@ static const char class_support[] =
     "    this.primitiveCode = code; this.modifiers = modifiers; "
     "    this.form = form; "
     "  } "
-    "  annotations: Map<string, number[]> = new Map<string, number[]>(); "
+    "  annotations: Map<string, () => any[]> = new Map<string, () => any[]>(); "
     "  containers: Map<string, string> = new Map<string, string>(); "
     "  getAnnotationsByType(t: $JavaClass): any[] { "
-    "    const values = this.annotations.get(t.name); const result: any[] = []; "
-    "    if (values) for (let i = 0; i < values.length; i++) { const n = values[i]; "
-    "result.push({ value: () => n }); } "
-    "    return result; "
+    "    const values = this.annotations.get(t.name); "
+    "    return values ? values() : []; "
     "  } "
     "  isAnnotationPresent(t: $JavaClass): boolean { "
-    "    const values = this.annotations.get(t.name); "
-    "    return this.containers.has(t.name) || (!!values && values.length === 1); "
+    "    return this.containers.has(t.name) || "
+    "this.getAnnotationsByType(t).length === 1; "
     "  } "
     "  getAnnotation(t: $JavaClass): any { "
     "    const element = this.containers.get(t.name); "
@@ -56,6 +54,10 @@ static const char class_support[] =
      * class itself and BUILD calls the constructor that START names. */
     "  members: string | null = null; value: (() => any) | null = null; "
     "  build: ((start: string, a: any[]) => any) | null = null; "
+    /* NOTES has the annotations of the class and of its members, by their rows. */
+    "  notes: Map<string, () => any> = new Map<string, () => any>(); "
+    "  noted(row: string): any { const f = this.notes.get(row); return f ? f() : null; "
+    "} "
     "  find(name: string): any { return $javaTypes.get(name) || null; } "
     "  named(name: string): any { return $knownClass(name); } "
     "  getClassLoader(): any { return this.bootstrap ? null : $applicationLoader; } "
@@ -270,12 +272,10 @@ static const char *binary_name(Java *j, const char *name) {
     return descriptor->type;
   }
   name = descriptor && descriptor->binary ? descriptor->binary : name;
-  if (!descriptor &&
-      (!strcmp(name, "String") || !strcmp(name, "Integer") || !strcmp(name, "Object") ||
-       !strcmp(name, "Float") || !strcmp(name, "Double") || !strcmp(name, "Long") ||
-       !strcmp(name, "Byte") || !strcmp(name, "Short") || !strcmp(name, "Boolean") ||
-       !strcmp(name, "Character") || !strcmp(name, "Void"))) {
-    return format(j, "java.lang.%s", name);
+  const SdkType *common =
+      descriptor || class ? NULL : sdk_type_info(j, format(j, "java.lang.%s", name));
+  if (common) {
+    return common->binary;
   }
   return j->package ? format(j, "%s.%s", j->package, name) : name;
 }
@@ -324,6 +324,142 @@ static const char *class_object(Java *j, const char *name) {
   return key;
 }
 
+/* ---- What annotations say ---- */
+
+static Name *annotation_type(Java *j, const char *name) {
+  Name *type = lookup(j->declared_types, name), *inner = NULL;
+  for (Name *class = j->descriptor; class && !(type && type->is_annotation);
+       class = class->lexical) {
+    const char *found = inner_class(j, class, name, &inner);
+    type = found ? class_of(j, found) : NULL;
+  }
+  if (!type || !type->is_annotation) {
+    type = class_of(j, name);
+  }
+  return type && type->is_annotation ? type : NULL;
+}
+
+static void annotation_object(Java *j, Name *use, Name *type);
+
+/* One value may stand for a list with one item. */
+static void annotation_value(Java *j, const char *kind) {
+  size_t n = strlen(kind);
+  if (kind[n - 1] == ']') {
+    const char *item = piece(j, kind, n - 2);
+    int several = take(j, "{");
+    write_word(j, "[");
+    while (!several || !token_is(&j->l, "}")) {
+      annotation_value(j, item);
+      if (!several || !take(j, ",")) {
+        break;
+      }
+      write_word(j, ",");
+    }
+    if (several) {
+      expect(j, "}");
+    }
+    write_word(j, "]");
+  } else if (token_is(&j->l, "@")) {
+    Name *list = NULL, **tail = &list;
+    read_annotation(j, &tail);
+    Name *type = annotation_type(j, list->name);
+    if (!type) {
+      error(j, "expected an annotation type");
+    }
+    annotation_object(j, list, type);
+  } else {
+    expression(j, kind);
+  }
+}
+
+static const char *defaults_of(Java *j, const Name *type) {
+  for (Name *m = type->members; m; m = m->next) {
+    if (m->given) {
+      return format(j, "%s$defaults", type->name);
+    }
+  }
+  return NULL;
+}
+
+/* An object with a method for each element, as a proxy of the JDK has them. */
+static void annotation_object(Java *j, Name *use, Name *type) {
+  Lexer after_use = j->l;
+  size_t consumed = j->consumed;
+  const char *defaults = defaults_of(j, type);
+  write_word(j, "{");
+  if (defaults) {
+    if (type->home && !own_module(j, type)) {
+      emit_import(j, defaults, type->container, 1);
+    }
+    write_word(j, format(j, "...%s,", defaults));
+  }
+  if (use->given) {
+    j->l = *use->given;
+    j->consumed = j->l.token.start;
+    while (!take(j, ")")) {
+      const char *name = "value";
+      if (j->l.token.kind == TOK_NAME && after(j, "=")) {
+        name = identifier(j);
+        expect(j, "=");
+      }
+      Name *element = lookup(type->members, name);
+      if (!element) {
+        error(j, "unknown annotation element");
+      }
+      write_word(j, format(j, "%s: () =>", name));
+      size_t start = j->length;
+      annotation_value(j, seen_kind(j, type, element->type));
+      wrap(j, start, "(", "),");
+      take(j, ",");
+    }
+  }
+  write_word(j, "}");
+  j->l = after_use;
+  j->consumed = consumed;
+}
+
+static void annotation_defaults(Java *j, Name *type) {
+  if (!defaults_of(j, type)) {
+    return;
+  }
+  write_word(j, format(j, "%s const %s: any = {", type->is_local ? "" : "export",
+                       defaults_of(j, type)));
+  for (Name *m = type->members; m; m = m->next) {
+    if (m->given) {
+      j->l = *m->given;
+      j->consumed = j->l.token.start;
+      write_word(j, format(j, "%s: () =>", m->name));
+      size_t start = j->length;
+      annotation_value(j, m->type);
+      wrap(j, start, "(", "),");
+    }
+  }
+  write_word(j, "};");
+}
+
+/* The annotations that a program can read at ITEM of CLASS. */
+static void annotation_record(Java *j, Name *class, Name *item) {
+  Java scope = *j;
+  j->descriptor = class;
+  j->owner = class->name;
+  j->members = class->members;
+  j->locals = NULL;
+  write_word(j, "{");
+  for (Name *a = item->annotations; a; a = a->next) {
+    Name *type = annotation_type(j, a->name);
+    if (type && type->retained) {
+      write_word(j, format(j, "'%s':", binary_name(j, type->name)));
+      annotation_object(j, a, type);
+      write_word(j, ",");
+    }
+  }
+  write_word(j, "}");
+  j->descriptor = scope.descriptor;
+  j->owner = scope.owner;
+  j->members = scope.members;
+  j->locals = scope.locals;
+}
+
 /* Build the visible groups from the nearest declaration. An inherited
  * group is hidden as a whole when the subclass declares the same annotation. */
 static void visible_annotations(Java *j, Name *item) {
@@ -356,16 +492,13 @@ static void visible_annotations(Java *j, Name *item) {
       }
       declare(j, &seen, a->name, NULL, 0);
       const char *name = binary_name(j, a->name);
-      write_word(j, format(j, "%s.annotations.set('%s',[", item->type, name));
+      write_word(j, format(j, "%s.annotations.set('%s',() => [", item->type, name));
       int count = 0;
       for (Name *use = a; use; use = lookup(use->next, a->name)) {
         if (count++) {
           write_word(j, ",");
         }
-        if (use->type && strspn(use->type, "0123456789") != strlen(use->type)) {
-          error(j, "runtime annotation value requires a decimal integer");
-        }
-        write_word(j, use->type ? use->type : "0");
+        annotation_object(j, use, type);
       }
       write_word(j, "]);");
       if (count > 1 && type->container) {
@@ -468,16 +601,25 @@ static const char *erased_list(Java *j, const Name *class, const Name *method) {
 static const char *retained_names(Java *j, const Name *item) {
   const char *out = "";
   for (Name *a = item->annotations; a; a = a->next) {
-    Name *type = lookup(j->declared_types, a->name);
-    if (type && type->retained && !strstr(out, binary_name(j, a->name))) {
-      out = format(j, "%s%s%s", out, *out ? "," : "", binary_name(j, a->name));
+    Name *type = annotation_type(j, a->name);
+    const char *name = type ? binary_name(j, type->name) : NULL;
+    if (type && type->retained && !strstr(out, name)) {
+      out = format(j, "%s%s%s", out, *out ? "," : "", name);
     }
   }
   return out;
 }
 
+/* Where the values of its annotations are: the class and a number of its own. */
+static const char *notes_place(Java *j, Name *class, Name *item, int number) {
+  return *retained_names(j, item)
+             ? format(j, "%s#%d", binary_name(j, class->name), number)
+             : "";
+}
+
 /* One line for each field, constructor and method that CLASS declares: kind, name,
- * type, modifiers, argument types, annotations, nothing, and where it is kept. */
+ * type, modifiers, argument types, annotations, nothing, where it is kept, and where
+ * the values of the annotations are. */
 static const char *member_rows(Java *j, Name *class) {
   const char *interfaces = "", *rows = "",
              *outer =
@@ -486,8 +628,10 @@ static const char *member_rows(Java *j, Name *class) {
     interfaces = format(j, "%s%s%s", interfaces, *interfaces ? "," : "",
                         erased_name(j, NULL, NULL, i->name));
   }
+  int number = 0;
   for (Name *m = class->members; m; m = m->next) {
     const char *row, *type = m->type ? m->type : "void";
+    const char *notes = notes_place(j, class, m, ++number);
     if (class->is_enum && m->is_method &&
         (!strcmp(m->name, "ordinal") || !strcmp(m->name, "name") ||
          !strcmp(m->name, "compareTo"))) {
@@ -499,10 +643,10 @@ static const char *member_rows(Java *j, Name *class) {
                    *outer && *arguments ? "," : "", arguments,
                    same_arity(class, m) ? format(j, "$new %d", m->steps) : "");
     } else if (m->is_method) {
-      row = format(j, "M|%s|%s|%d|%s|%s||%s", m->name,
+      row = format(j, "M|%s|%s|%d|%s|%s||%s|%s", m->name,
                    erased_name(j, class->parameters, m->parameters, type),
                    m->access + 128 * m->variadic, erased_list(j, class, m),
-                   retained_names(j, m), method_slot(j, class, m));
+                   retained_names(j, m), method_slot(j, class, m), notes);
     } else {
       const char *elements = "", *part;
       for (int i = 0; (part = kind_argument(j, type, i)); i++) {
@@ -510,9 +654,9 @@ static const char *member_rows(Java *j, Name *class) {
             format(j, "%s%s%s", elements, *elements ? "," : "",
                    *part == '?' ? "" : erased_name(j, class->parameters, NULL, part));
       }
-      row = format(j, "F|%s|%s|%d|%s|%s||%s", m->name,
+      row = format(j, "F|%s|%s|%d|%s|%s||%s|%s", m->name,
                    erased_name(j, class->parameters, NULL, type), m->access, elements,
-                   retained_names(j, m), field_storage(j, class, m));
+                   retained_names(j, m), field_storage(j, class, m), notes);
     }
     rows = format(j, "%s\\n%s", row, rows);
   }
@@ -520,16 +664,29 @@ static const char *member_rows(Java *j, Name *class) {
       !class->is_record) {
     rows = format(j, "C|||%d|%s|||\\n%s", class->access & 7, outer, rows);
   }
-  return format(j, "T|||%d|%s|%s||\\n%s", class->access, interfaces,
-                retained_names(j, class), rows);
+  return format(j, "T||%s|%d|%s|%s|||%s\\n%s", class->inherited ? "inherited" : "",
+                class->access, interfaces, retained_names(j, class),
+                notes_place(j, class, class, 0), rows);
 }
 
 /* What libGDX asks about a class of the program. */
 static void reflect_members(Java *j, Name *item, Name *class) {
   const char *value = class->name;
+  Name *around = j->descriptor;
+  j->descriptor = class;
   write_word(j, format(j, "%s.members = '%s'; %s.value = () => %s;", item->type,
                        member_rows(j, class), item->type,
                        class->is_interface ? "null" : value));
+  int number = 0;
+  for (Name *m = class; m; m = m == class ? class->members : m->next) {
+    if (*retained_names(j, m)) {
+      write_word(j, format(j, "%s.notes.set('%d',() => (", item->type, number));
+      annotation_record(j, class, m);
+      write_word(j, "));");
+    }
+    number++;
+  }
+  j->descriptor = around;
   if (!class->is_interface && !class->is_enum && !class->is_abstract) {
     write_word(
         j,

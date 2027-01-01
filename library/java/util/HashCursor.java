@@ -16,6 +16,11 @@ class HashCursor<K, V> implements Iterator<Map.Entry<K, V>> {
     if (map.count > 0) search();
   }
 
+  /** For a walk that looks for its entries in another way. */
+  HashCursor(HashMap<K, V> map, boolean other) {
+    this.map = map;
+  }
+
   private void search() {
     while (next == null && at < map.table.length) {
       next = (HashEntry<K, V>) map.table[at++];

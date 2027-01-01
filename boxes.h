@@ -34,6 +34,20 @@ static const char *box_object(Java *j, const char *kind) {
              : format(j, "%.*s", (int)strlen(kind + n) - 1, kind + n);
 }
 
+/* Boolean.TRUE and Boolean.FALSE are written as literals, which are never null. */
+static int boolean_text(Java *j, size_t start) {
+  const char *text = j->buffer + start;
+  size_t n = j->length - start;
+  while (n && (*text == ' ' || *text == '(')) {
+    text++;
+    n--;
+  }
+  size_t word = n >= 4 && !memcmp(text, "true", 4)    ? 4
+                : n >= 5 && !memcmp(text, "false", 5) ? 5
+                                                      : 0;
+  return word && (n == word || text[word] == ' ' || text[word] == ')');
+}
+
 /* Takes the value out of the box written since START. Returns its primitive type. */
 static const char *unbox(Java *j, size_t start, const char *kind) {
   const char *object = box_object(j, kind);
@@ -42,7 +56,7 @@ static const char *unbox(Java *j, size_t start, const char *kind) {
     return unboxed_kind(j, object);
   }
   const char *plain = unboxed_kind(j, kind);
-  if (plain) {
+  if (plain && !boolean_text(j, start)) {
     j->boxes |= 1;
     wrap(j, start, "((", ") ?? $null())");
   }

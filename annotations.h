@@ -12,6 +12,8 @@ static void read_annotation(Java *j, Name ***tail) {
   if (!take(j, "(")) {
     return;
   }
+  a->given = source_alloc(j->original->arena, sizeof *a->given);
+  *a->given = j->l;
   unsigned depth = 1;
   while (depth) {
     if (j->l.token.kind == TOK_END) {
@@ -38,46 +40,31 @@ static void read_annotation(Java *j, Name ***tail) {
   }
 }
 
-static void annotation_interface(Java *j) {
-  expect(j, "interface");
-  const char *key = identifier(j);
-  declare(j, &j->declared_types, key, NULL, 0);
-  Name *d = j->declared_types;
-  d->annotations = j->annotations;
-  d->is_annotation = 1;
-  Name *retention = lookup(d->annotations, "Retention");
-  d->retained = retention && retention->type && !strcmp(retention->type, "RUNTIME");
-  d->inherited = lookup(d->annotations, "Inherited") != NULL;
-  Name *repeatable = lookup(d->annotations, "Repeatable");
-  if (repeatable) {
-    d->container = repeatable->type;
+/* What the annotations of CLASS say when it is an annotation type itself. */
+static void annotation_traits(Name *class, Name *annotations) {
+  Name *retention = lookup(annotations, "Retention");
+  Name *repeatable = lookup(annotations, "Repeatable");
+  class->is_annotation = 1;
+  class->retained = retention && retention->type && !strcmp(retention->type, "RUNTIME");
+  class->inherited = lookup(annotations, "Inherited") != NULL;
+  class->container = repeatable ? repeatable->type : NULL;
+}
+
+/* The default of an element of an annotation type, which starts at GIVEN. */
+static void skip_default(Java *j, Name *element) {
+  if (element) {
+    element->given = source_alloc(j->original->arena, sizeof *element->given);
+    *element->given = j->l;
   }
-  expect(j, "{");
-  while (!take(j, "}")) {
-    if (take(j, ";")) {
-      continue;
+  while (!token_is(&j->l, ";")) {
+    if (j->l.token.kind == TOK_END || token_is(&j->l, "}")) {
+      error(j, "missing annotation default");
     }
-    modifiers(j);
-    const char *kind = type(j), *element = identifier(j);
-    expect(j, "(");
-    expect(j, ")");
-    declare(j, &d->members, element, kind, 0);
-    if (take(j, "default")) {
-      if (j->l.token.kind == TOK_NUMBER) {
-        d->members->base = j->l.token.text;
-      }
-      while (!token_is(&j->l, ";")) {
-        if (j->l.token.kind == TOK_END || token_is(&j->l, "}")) {
-          error(j, "missing annotation default");
-        }
-        if (token_is(&j->l, "{")) {
-          skip_body(j);
-        } else {
-          next(j);
-        }
-      }
+    if (token_is(&j->l, "{")) {
+      skip_body(j);
+    } else {
+      next(j);
     }
-    expect(j, ";");
   }
 }
 
@@ -96,10 +83,7 @@ static void check_class_annotations(Java *j, Name *d) {
       error(j, "duplicate non-repeatable annotation");
     }
     Name *value = lookup(type->members, "value");
-    if (!a->type && value) {
-      a->type = value->base;
-    }
-    if (!a->type && value) {
+    if (value && !value->given && !a->given) {
       error(j, "missing annotation element value");
     }
   }

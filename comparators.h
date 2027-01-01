@@ -166,3 +166,37 @@ static const char *comparator_method(Java *j, size_t start, const char *kind,
   write_word(j, ")");
   return comparator_of(j, element);
 }
+
+/* The Comparator that a class of the program implements, or NULL. */
+static const char *implemented_comparator(Java *j, Name *class, const char *kind,
+                                          unsigned depth) {
+  if (!class || class->prefix || depth > 60) {
+    return NULL;
+  }
+  const char *found = NULL;
+  if (class->base) {
+    const char *base = with_arguments(j, class, kind, seen_kind(j, class, class->base));
+    found = implemented_comparator(j, class_of(j, base), base, depth + 1);
+  }
+  for (Name *i = class->interfaces; i && !found; i = i->next) {
+    const char *base = with_arguments(j, class, kind, seen_kind(j, class, i->name));
+    Name *declared = lookup(j->declared_types, piece(j, base, strcspn(base, "<")));
+    const char *full = declared && declared->type ? declared->type : base;
+    found = !strncmp(full, "java.util.Comparator", 20)
+                ? format(j, "java.util.Comparator%s",
+                         strchr(base, '<') ? strchr(base, '<') : "")
+                : implemented_comparator(j, class_of(j, base), base, depth + 1);
+  }
+  return found;
+}
+
+/* A default method of Comparator on an object whose class does not override it. */
+static const char *own_comparator(Java *j, size_t start, const char *kind,
+                                  const char *name) {
+  if ((strcmp(name, "reversed") && strncmp(name, "thenComparing", 13)) ||
+      !token_is(&j->l, "(") || !class_of(j, kind) || find_member(j, kind, name, 1)) {
+    return NULL;
+  }
+  const char *order = implemented_comparator(j, class_of(j, kind), kind, 0);
+  return order ? comparator_method(j, start, order, name) : NULL;
+}

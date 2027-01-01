@@ -12,14 +12,30 @@ typedef struct JavaFile {
   int asks_classes, library; /* Class literals or getClass, and bound libraries. */
   int tests_arrays;          /* instanceof with an array type. */
   int reflects;              /* Uses the reflection of libGDX. */
+  int binds;                 /* Names a package of a bound library. */
 } JavaFile;
 
+/* The groups of a program, found when the first of its files is read. */
+static JavaFile **program_files(Java *j) {
+  return language_state(j->frontend, &java_language, sizeof(JavaFile *));
+}
+
 static JavaFile *known_file(Java *j, const char *file) {
-  JavaFile *known = j->frontend->java_files;
+  JavaFile *known = *program_files(j);
   while (known && strcmp(known->file, file)) {
     known = known->next;
   }
   return known;
+}
+
+/* Whether this file or one that leads to it names a package of a bound library. */
+static int program_binds(Java *j) {
+  for (JavaFile *file = *program_files(j); file; file = file->next) {
+    if (file->binds) {
+      return 1;
+    }
+  }
+  return binds_library(j);
 }
 
 static void add_file(Java *j, Name **files, const char *file, const char *from) {
@@ -32,8 +48,12 @@ static void add_file(Java *j, Name **files, const char *file, const char *from) 
 static Name *used_files(Java *j, const char *file, JavaFile *asks) {
   Java *unit = file_header(j, file);
   Name *files = NULL, *seen = NULL;
+  asks->binds = binds_library(unit);
   for (Name *class = unit->declared_types; class; class = class->next) {
     add_file(j, &files, class->type ? class_file(unit, class->name) : NULL, file);
+  }
+  for (Name *nested = unit->nested_imports; nested; nested = nested->next) {
+    add_file(j, &files, nested->container, file);
   }
   for (int selector = 0; unit->l.token.kind != TOK_END;) {
     const char *name = unit->l.token.text;
@@ -125,7 +145,7 @@ static JavaFile *visit_file(Java *j, const char *file, JavaFile **stack,
   Arena *arena = &j->frontend->arena;
   JavaFile *node = source_alloc(arena, sizeof *node);
   ++*count;
-  *node = (JavaFile){.next = j->frontend->java_files,
+  *node = (JavaFile){.next = *program_files(j),
                      .leader = node,
                      .member = *stack,
                      .file = source_text(arena, file, strlen(file)),
@@ -133,7 +153,7 @@ static JavaFile *visit_file(Java *j, const char *file, JavaFile **stack,
                      .low = *count,
                      .size = 1,
                      .stacked = 1};
-  j->frontend->java_files = *stack = node;
+  *program_files(j) = *stack = node;
   for (Name *use = used_files(j, file, node); use; use = use->next) {
     JavaFile *other = known_file(j, use->name);
     if (!other) {
@@ -168,7 +188,7 @@ static int java_program(Java *j, const char *file) {
   if (!file || !own || !known_file(j, file) || !strncmp(file, own, strlen(own))) {
     return 0;
   }
-  for (JavaFile *known = j->frontend->java_files; known; known = known->next) {
+  for (JavaFile *known = *program_files(j); known; known = known->next) {
     asks |= known->asks_classes && strncmp(known->file, own, strlen(own));
     library |= known->library;
   }
@@ -177,7 +197,7 @@ static int java_program(Java *j, const char *file) {
 
 /* Whether some file of the program asks what kind of array a value is. */
 static int tests_arrays(Java *j) {
-  for (JavaFile *known = j->frontend->java_files; known; known = known->next) {
+  for (JavaFile *known = *program_files(j); known; known = known->next) {
     if (known->tests_arrays) {
       return 1;
     }
@@ -187,7 +207,7 @@ static int tests_arrays(Java *j) {
 
 /* Whether some file of the program asks libGDX about the members of classes. */
 static int reflects(Java *j) {
-  for (JavaFile *known = j->frontend->java_files; known; known = known->next) {
+  for (JavaFile *known = *program_files(j); known; known = known->next) {
     if (known->reflects) {
       return 1;
     }
@@ -245,9 +265,10 @@ static void start_file(Java *j, Source *original) {
   j->local_names = j->bound_types = j->units = j->own_names = j->last_class =
       j->chosen = NULL;
   j->imports = j->static_imports = j->patterns = j->qualified = NULL;
-  j->bound_imports = NULL;
+  j->bound_imports = j->nested_imports = NULL;
   j->descriptor = j->annotations = j->import_aliases = NULL;
   j->references = NULL;
+  j->late_fields = NULL;
   j->module = j->modules = NULL;
   j->escapes = NULL;
   j->source_marks = NULL;

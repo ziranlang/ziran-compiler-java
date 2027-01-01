@@ -90,13 +90,18 @@ static void skip_balanced(Java *j, const char *open, const char *close) {
   } while (depth && j->l.token.kind != TOK_END);
 }
 
+static int constants_start_late(Java *j);
+static size_t value_end(Java *j);
+static void late_start(Java *j, const char *name, size_t end);
+
 /* Each enum constant is a distinct instance, allocated once. A fresh array
  * from values() protects declaration order from writes by callers. */
 static void enum_constants(Java *j) {
   unsigned ordinal = 0;
   Name *constants = NULL, **tail = &constants;
   const Name *unit = lookup(j->units, j->owner);
-  int constructed = unit && unit->constructors;
+  int constructed = unit && unit->constructors,
+      late = j->normalized && constants_start_late(j);
   while (j->l.token.kind == TOK_NAME) {
     const char *key = identifier(j);
     declare(j, tail, key, j->owner, 1);
@@ -112,7 +117,13 @@ static void enum_constants(Java *j) {
         skip_body(j);
       }
     } else {
-      write_word(j, format(j, "static %s =", key));
+      if (late) {
+        write_word(j, format(j, "static %s: %s = null as any;", key, j->owner));
+        late_start(j, key, value_end(j));
+        write_word(j, format(j, "%s.%s =", j->owner, key));
+      } else {
+        write_word(j, format(j, "static %s =", key));
+      }
       write_word(j, format(j,
                            "((e: any, i: number, n: string): %s => { e.$ordinal = i; "
                            "e.$name = n; return e; })(",
@@ -135,7 +146,7 @@ static void enum_constants(Java *j) {
       } else {
         wrap(j, at, format(j, "new %s", j->owner), "");
       }
-      write_word(j, format(j, ", %u, '%s');", ordinal, key));
+      write_word(j, format(j, late ? ", %u, '%s'); }" : ", %u, '%s');", ordinal, key));
     }
     ordinal++;
     if (!take(j, ",")) {

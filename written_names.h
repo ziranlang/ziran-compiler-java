@@ -6,8 +6,7 @@
 /* Whether the source declares a class SIMPLE itself. */
 static int declares_class(Java *j, const char *simple) {
   for (Lexer look = j->l; look.token.kind != TOK_END;) {
-    int declares = token_is(&look, "class") || token_is(&look, "interface") ||
-                   token_is(&look, "enum") || token_is(&look, "record");
+    int declares = names_class(&look);
     lex_next(&look);
     if (declares && token_is(&look, simple)) {
       return 1;

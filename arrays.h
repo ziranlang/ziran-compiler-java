@@ -60,9 +60,15 @@ static const char *array_call(Java *j) {
   if (!names[i]) {
     return NULL;
   }
+  Lexer call = j->l;
+  Token last = j->last;
+  size_t before = j->length;
   while (j->l.token.start < look.token.start) {
     next(j);
   }
+  int lambda, count = count_arguments(j, &lambda);
+  /* A comparator comes last. */
+  int ordered = ((i == 5 || i == 6) && !(count % 2)) || (i == 7 && count % 2);
   expect(j, "(");
   size_t start = j->length;
   const char *type = operation(j, 2);
@@ -71,6 +77,21 @@ static const char *array_call(Java *j) {
     error(j, "expected a one-dimensional array");
   }
   const char *element = source_text(j->l.source->arena, type, n);
+  int numbers = !strcmp(element, "double") || !strcmp(element, "float"),
+      plain = numbers || !strcmp(element, "String") || numeric_rank(element) ||
+              !strcmp(element, "boolean") || !strcmp(element, "char");
+  const char *objects =
+      (!plain || ordered || (i == 11 && numbers)) && uses_library(j)
+          ? declare_qualified(j, "java.util.ObjectArrays", "ObjectArrays")
+          : NULL;
+  if (objects) {
+    /* A class of library/ has these for arrays of objects. */
+    j->length = before;
+    j->l = call;
+    j->last = last;
+    j->l.token.text = objects;
+    return NULL;
+  }
   int argc = 1;
   while (take(j, ",")) {
     write_word(j, ",");

@@ -24,8 +24,12 @@ static int primitive_kind(const char *kind) {
   return numeric_rank(kind) || !strcmp(kind, "boolean");
 }
 
-/* Whether two methods of one name differ in a parameter for certain. */
+/* Whether two methods of one name have the same parameters, as far as their types tell.
+ */
 static int overrides(Java *j, Name *a, Name *b) {
+  if (counted(a) || counted(b)) {
+    return a->arity == b->arity;
+  }
   for (a = a->arguments, b = b->arguments; a && b; a = a->next, b = b->next) {
     size_t n = strcspn(a->type, "<"), m = strcspn(b->type, "<");
     const char *left = piece(j, a->type, n), *right = piece(j, b->type, m);

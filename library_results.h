@@ -89,6 +89,15 @@ static void library_argument(Java *j, Name *method, const char *parameter, size_
 
 /* KIND is the type of the expression from START, a member that a library declares. */
 static void library_result(Java *j, size_t start, const char *kind) {
+  if (j->lambda_result) {
+    j->lambda_result = 0;
+    if (reference_kind(kind)) {
+      wrap(j, start, "(",
+           !strcmp(kind, "Object")
+               ? " as any)"
+               : format(j, " as any as %s)", storage_type(j, kind)));
+    }
+  }
   if (!j->library_member) {
     return;
   }
@@ -100,10 +109,18 @@ static void library_result(Java *j, size_t start, const char *kind) {
   const char *passing = stream ? passing_stream(kind + 8) : NULL;
   const char *array = strchr(kind, '[');
   Name *class = class_of(j, kind);
-  if (!array && token_is(&j->l, ".") && class && !class->prefix && !class->home) {
+  int variable = j->variable_result;
+  j->variable_result = 0;
+  if (!array && class && variable && (class->prefix || class->is_annotation)) {
+    /* The arguments of a class or a call can tell more in Java than in the entry. */
+    wrap(j, start, "(", format(j, " as any as %s)", storage_type(j, kind)));
+
+  } else if (!array && token_is(&j->l, ".") && class && !class->prefix &&
+             !class->home) {
     /* A class of the program comes from a class object, whose type does not tell it. */
     wrap(j, start, "(", format(j, " as unknown as %s)", storage_type(j, kind)));
   } else if (passing) {
+
     int input = !strcmp(stream, "$JavaInput");
     j->inputs = j->redirect = j->stream_entries = 1;
     wrap(j, start, format(j, "$library%s('%s',", input ? "Input" : "Output", passing),

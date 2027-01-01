@@ -244,5 +244,11 @@ static void constructor_prologue(Java *j) {
   } else if (base && !base->prefix && !token_is(&j->l, "this") &&
              (base->outer || (shared_arity(base) && token_is(&j->l, "super")))) {
     base_constructor(j);
+
+  } else if (!class->base && token_is(&j->l, "super") && after(j, "(")) {
+    /* super() without extends calls the constructor of Object, which does nothing. */
+    for (int i = 0; i < 4; i++) {
+      next(j);
+    }
   }
 }

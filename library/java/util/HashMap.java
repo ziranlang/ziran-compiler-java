@@ -86,7 +86,7 @@ public class HashMap<K, V> extends AbstractMap<K, V> {
     last.next = entry;
   }
 
-  private void grow() {
+  void grow() {
     Object[] larger = new Object[table.length * 2];
     for (int i = 0; i < table.length; i++) {
       HashEntry<K, V> entry = (HashEntry<K, V>) table[i];
