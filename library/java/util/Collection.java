@@ -3,7 +3,7 @@ package java.util;
 import java.util.function.Consumer;
 import java.util.function.Predicate;
 
-public interface Collection<E> {
+public interface Collection<E> extends Iterable<E> {
   Iterator<E> iterator();
 
   int size();

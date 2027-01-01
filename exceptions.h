@@ -18,7 +18,7 @@ static const char error_text_support[] =
     "if(n==='TypeError')return 'NullPointerException';"
     "if(n.startsWith('stack overflow'))return 'StackOverflowError';"
     "return n.substring(n.lastIndexOf('.')+1);} "
-    "function $errorMessage(e:any):string|null{"
+    "function $errorMessage(e:any):any{"
     "if(typeof e.getMessage==='function')return e.getMessage();"
     "const n=$errorName(e);if(n==='ArithmeticException')return '/ by zero';"
     "const m=e.message;if(m===undefined||m===null||m===n)return null;"

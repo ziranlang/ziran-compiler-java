@@ -24,7 +24,36 @@ public class Iterators {
     }
   }
 
+  static class Bag<T> implements Iterable<T> {
+    final List<T> items = new ArrayList<T>();
+
+    public Iterator<T> iterator() {
+      return items.iterator();
+    }
+  }
+
+  static int letters(Iterable<String> all) {
+    int count = 0;
+    for (String one : all) {
+      count += one.length();
+    }
+    return count;
+  }
+
   public static void main(String[] args) {
+    Bag<String> bag = new Bag<String>();
+    bag.items.add("ab");
+    bag.items.add("c");
+    bag.forEach(x -> System.out.println("bag " + x));
+    System.out.println(letters(bag) + " " + letters(bag.items) + " " + letters(() -> new Two()));
+    Iterable<String> anonymous = new Iterable<String>() {
+      public Iterator<String> iterator() {
+        return new Two();
+      }
+    };
+    for (String one : anonymous) {
+      System.out.println("anonymous " + one);
+    }
     new Two().forEachRemaining(x -> System.out.println(x));
     Iterator<String> loud = new Loud();
     loud.forEachRemaining(x -> System.out.println(x));

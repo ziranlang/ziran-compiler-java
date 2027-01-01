@@ -180,6 +180,25 @@ static const char class_registry[] =
     "  if (typeof v === 'boolean') return $findClass('java.lang.Boolean'); "
     "  return v.$javaClass || $javaArrays.get(v) || $markedClass(v); "
     "} "
+    "export function $isArray(v: any, type: $JavaClass): boolean { "
+    "  if (!Array.isArray(v)) return false; const have = $javaArrays.get(v); "
+    "  if (have === type) return true; "
+    "  const want = type.component!, item = have && have.component; "
+    "  if (item) { "
+    "    if (item.isPrimitive() || want.isPrimitive()) return false; "
+    "    if (want.name === 'java.lang.Object') return true; "
+    "    if (item.component) return want.component !== null && v.every((x: any) => "
+    "x === null || $isArray(x, want)); "
+    "    return item.parents ? item.parents.indexOf(want.name) >= 0 : "
+    "v.every((x: any) => x === null || want.accepts(x)); } "
+    /* A library gave this array, so only its items tell what it holds. */
+    "  const first = typeof v[0], code = want.primitiveCode; "
+    "  if (v.length === 0) return true; "
+    "  return code ? first === (code === 'Z' ? 'boolean' : 'number') : "
+    "first !== 'number' && first !== 'boolean' && v.every((x: any) => x === null || "
+    "(want.component ? $isArray(x, want) : want.name === 'java.lang.Object' || "
+    "want.accepts(x))); "
+    "} "
     "export function $checkedStore<T>(a: object, v: T): T { "
     "  const type = $javaArrays.get(a); "
     "  if (type && type.component && v != null && !type.component.accepts(v)) "
@@ -494,6 +513,7 @@ static void emit_class_objects(Java *j) {
   }
   write_import(j,
                "$JavaClass, $class, $namedClass, $findClass, $forName, $javaArray, "
+               "$isArray, "
                "$getClass, "
                "$checkedStore",
                table, 1);

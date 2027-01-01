@@ -163,8 +163,10 @@ static const char loop_support[] =
     "else { const it = all.iterator(); while (it.hasNext()) f.accept(it.next()); } "
     "}; } ";
 
-static int loops_itself(const Name *method) {
-  return method->is_default && !strcmp(method->name, "forEachRemaining");
+static int loops_itself(const Name *class, const Name *method) {
+  return method->is_default &&
+         (!strcmp(method->name, "forEachRemaining") ||
+          (!strcmp(method->name, "forEach") && !strcmp(class->name, "Iterable")));
 }
 
 /* A call of one of the two on a value of KIND, which is written from START. */
@@ -177,10 +179,7 @@ static const char *loop_method(Java *j, size_t start, const char *kind,
   Name *own = find_member(j, kind, name, 1);
   const char *action = NULL;
   if (own) {
-    action = remaining && loops_itself(own->original) ? own->arguments->type : NULL;
-  } else if (!remaining && (!strncmp(kind, "java.lang.Iterable<", 19) ||
-                            !strncmp(kind, "Iterable<", 9))) {
-    action = format(j, "java.util.function.Consumer<%s>", kind_argument(j, kind, 0));
+    action = loops_itself(own->declaring, own->original) ? own->arguments->type : NULL;
   } else if (!remaining) {
     Name *cursor = find_member(j, kind, "iterator", 1);
     Name *next = cursor ? find_member(j, cursor->type, "next", 1) : NULL;

@@ -10,6 +10,7 @@ typedef struct JavaFile {
   unsigned index, low, size;
   int stacked, placed;
   int asks_classes, library; /* Class literals or getClass, and bound libraries. */
+  int tests_arrays;          /* instanceof with an array type. */
 } JavaFile;
 
 static JavaFile *known_file(Java *j, const char *file) {
@@ -27,7 +28,8 @@ static void add_file(Java *j, Name **files, const char *file, const char *from) 
 }
 
 /* The other files whose classes a file names. */
-static Name *used_files(Java *j, const char *file, int *asks_classes) {
+static Name *used_files(Java *j, const char *file, int *asks_classes,
+                        int *tests_arrays) {
   Java *unit = file_header(j, file);
   Name *files = NULL, *seen = NULL;
   for (Name *class = unit->declared_types; class; class = class->next) {
@@ -43,6 +45,13 @@ static Name *used_files(Java *j, const char *file, int *asks_classes) {
     *asks_classes |=
         token_is(&unit->l, "getClass") ||
         (selector && (token_is(&unit->l, "class") || token_is(&unit->l, "forName")));
+    if (token_is(&unit->l, "instanceof")) {
+      Lexer look = unit->l;
+      do {
+        lex_next(&look);
+      } while (look.token.kind == TOK_NAME || token_is(&look, "."));
+      *tests_arrays |= token_is(&look, "[");
+    }
     selector = token_is(&unit->l, ".");
     lex_next(&unit->l);
   }
@@ -124,7 +133,8 @@ static JavaFile *visit_file(Java *j, const char *file, JavaFile **stack,
                      .size = 1,
                      .stacked = 1};
   j->frontend->java_files = *stack = node;
-  for (Name *use = used_files(j, file, &node->asks_classes); use; use = use->next) {
+  for (Name *use = used_files(j, file, &node->asks_classes, &node->tests_arrays); use;
+       use = use->next) {
     JavaFile *other = known_file(j, use->name);
     if (!other) {
       other = visit_file(j, use->name, stack, count);
@@ -154,10 +164,8 @@ static JavaFile *java_file(Java *j, const char *file) {
  * The classes of the Java library itself stay as they are. */
 static int java_program(Java *j, const char *file) {
   int asks = 0, library = 0;
-  const char *root = j->frontend->compiler_root;
-  const char *own =
-      format(j, "%s/src/compiler/frontends/java/library/", root ? root : "");
-  if (!file || !known_file(j, file) || !strncmp(file, own, strlen(own))) {
+  const char *own = library_folder(j);
+  if (!file || !own || !known_file(j, file) || !strncmp(file, own, strlen(own))) {
     return 0;
   }
   for (JavaFile *known = j->frontend->java_files; known; known = known->next) {
@@ -165,6 +173,16 @@ static int java_program(Java *j, const char *file) {
     library |= known->library;
   }
   return asks ? 1 + library : 0;
+}
+
+/* Whether some file of the program asks what kind of array a value is. */
+static int tests_arrays(Java *j) {
+  for (JavaFile *known = j->frontend->java_files; known; known = known->next) {
+    if (known->tests_arrays) {
+      return 1;
+    }
+  }
+  return 0;
 }
 
 static int same_group(Java *j, const char *file) {

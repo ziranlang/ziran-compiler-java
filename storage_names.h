@@ -46,6 +46,20 @@ static int overrides(Java *j, Name *a, Name *b) {
   return !a && !b;
 }
 
+/* Whether the property NAME of a library stands for other methods than METHOD. */
+static int shares_property(Java *j, Name *methods, const Name *method,
+                           const char *name) {
+  for (Name *m = methods; m; m = m->next) {
+    const char *slot = m->is_static ? "" : member_slot(j, m, 1);
+    const Name *known = m->original ? m->original : m;
+    if (known->reached ? !strcmp(known->reached, name)
+                       : !strcmp(slot, name) && !overrides(j, m, (Name *)method)) {
+      return 1;
+    }
+  }
+  return 0;
+}
+
 /* The property that holds a method: the one of the method that it overrides. */
 static const char *method_slot(Java *j, Name *class, Name *method) {
   Name *known = method->original ? method->original : method;
@@ -64,16 +78,120 @@ static const char *method_slot(Java *j, Name *class, Name *method) {
     if (*parent->name) {
       collect_members(j, seen_kind(j, class, parent->name), method->name, 1, &found, 0);
     }
-    for (; found; found = found->next) {
+    for (Name *all = found; found; found = found->next) {
       if (found->is_static) {
         continue;
       }
       const char *other = member_slot(j, found, 1);
       if (overrides(j, found, own) && !found->is_private) {
+        if (!class->is_interface && shares_property(j, all, own, other)) {
+          known->reached = other;
+          return known->slot = format(j, "%s$%s", slot, class->name);
+        }
         return known->slot = other;
       }
       hides |= !strcmp(other, slot);
     }
   }
   return known->slot = hides ? format(j, "%s$%s", slot, class->name) : slot;
+}
+
+/* ---- Overloads of a library ----
+ * A library has one property for the overloads of a method. A class that overrides one
+ * of them gives the property a method that chooses by the arguments. */
+
+/* Whether a call that suits A suits B as well. */
+static int narrower(Java *j, const Name *a, Name *b) {
+  const Name *p = a->arguments;
+  for (const Name *q = b->arguments; p && q; p = p->next, q = q->next) {
+    if (!accepts(j, b, q->type, p->type)) {
+      return 0;
+    }
+  }
+  return !p && !b->variadic && a->arity == b->arity;
+}
+
+static const char *argument_test(Java *j, const char *kind, int index) {
+  const char *plain = piece(j, kind, strcspn(kind, "<"));
+  int number = numeric_rank(kind) != 0, array = kind[strlen(kind) - 1] == ']';
+  if (number) {
+    return format(j, " && typeof $a[%d] === 'number'", index);
+  }
+  if (!array && strcmp(plain, "String") && strcmp(plain, "boolean") &&
+      (!strcmp(plain, "Object") || !class_of(j, plain) || function_type(plain))) {
+    return "";
+  }
+  return format(j, " && %s((value: unknown) => %s)($a[%d])%s",
+                strcmp(plain, "boolean") ? format(j, "($a[%d] === null || ", index)
+                                         : "",
+                type_test(j, kind), index, strcmp(plain, "boolean") ? ")" : "");
+}
+
+/* Whether the number of arguments leaves the choice between METHOD and another one. */
+static int shares_count(Java *j, Name *class, Name *method) {
+  Name *from = NULL;
+  declare(j, &from, class->base ? class->base : "", NULL, 0);
+  from->next = class->interfaces;
+  for (; from; from = from->next) {
+    Name *found = NULL;
+    if (*from->name) {
+      collect_members(j, seen_kind(j, class, from->name), method->name, 1, &found, 0);
+    }
+    for (; found; found = found->next) {
+      if (!found->is_static && !overrides(j, found, method) &&
+          (method->variadic || fits(found, method->arity))) {
+        return 1;
+      }
+    }
+  }
+  return 0;
+}
+
+static void library_overloads(Java *j) {
+  Name *class = j->descriptor;
+  for (Name *m = j->members; m; m = m->next) {
+    const char *name = m->is_method ? m->reached : NULL;
+    for (Name *other = j->members; name && other != m; other = other->next) {
+      if (other->is_method && other->reached && !strcmp(other->reached, name)) {
+        name = NULL;
+      }
+    }
+    if (!name) {
+      continue;
+    }
+    write_word(j, format(j, "%s(...$a: any[]): any {", name));
+    Name *left = NULL;
+    for (Name *own = m; own; own = own->next) {
+      if (own->is_method && own->reached && !strcmp(own->reached, name)) {
+        declare(j, &left, own->slot, NULL, 0);
+        left->original = own;
+      }
+    }
+    while (left) {
+      Name **best = &left;
+      for (Name **at = &left->next; *at; at = &(*at)->next) {
+        if (narrower(j, (*at)->original, (*best)->original)) {
+          best = at;
+        }
+      }
+      Name *own = (*best)->original;
+      *best = (*best)->next;
+      const char *tests =
+          own->variadic ? format(j, "$a.length >= %d", names_count(own->arguments) - 1)
+                        : format(j, "$a.length === %d", own->arity);
+      int index = 0, last = own->variadic;
+      const Name *p = shares_count(j, class, own) ? own->arguments : NULL;
+      for (; p && (!last || p->next); p = p->next) {
+        tests = format(j, "%s%s", tests, argument_test(j, p->type, index++));
+      }
+      write_word(
+          j, format(j, "if (%s) return (this as any).%s(...$a);", tests, own->slot));
+    }
+    Name *inherited = class->base
+                          ? find_member(j, seen_kind(j, class, class->base), m->name, 1)
+                          : NULL;
+    write_word(j, inherited
+                      ? format(j, "return (super.%s as any).call(this, ...$a); }", name)
+                      : "throw new Error('AbstractMethodError'); }");
+  }
 }

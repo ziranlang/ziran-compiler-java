@@ -5,11 +5,21 @@
  * more of java.util, for strings only and with types of the JDK around it. A file
  * that needs that one keeps it for all of its collections. */
 
-static const char *library_path(Java *j, const char *path) {
+/* The folder as the files in it name it, also when a link leads to the SDK. */
+static const char *library_folder(Java *j) {
   const char *root = j->frontend->compiler_root;
-  const char *file =
-      root ? format(j, "%s/src/compiler/frontends/java/library/%s.java", root, path)
-           : NULL;
+  if (!j->library_folder && root) {
+    const char *folder = format(j, "%s/src/compiler/frontends/java/library", root);
+    char *real = host_realpath(folder);
+    j->library_folder = format(j, "%s/", real ? real : folder);
+    free(real);
+  }
+  return j->library_folder;
+}
+
+static const char *library_path(Java *j, const char *path) {
+  const char *folder = library_folder(j);
+  const char *file = folder ? format(j, "%s%s.java", folder, path) : NULL;
   HostFileInfo status;
   return file && !host_stat(file, 1, &status) && status.kind == HOST_FILE ? file : NULL;
 }
@@ -87,4 +97,11 @@ static int uses_library(Java *j) {
 /* The name of an imported class. A "$" marks one that library/ declares. */
 static const char *shipped_class(Java *j, const char *name) {
   return library_file(j, name) && uses_library(j) ? format(j, "$%s", name) : name;
+}
+
+/* The source of a class of java.lang, which no import names. */
+static const char *language_class(Java *j, const char *simple) {
+  return !strcmp(simple, "Iterable") && uses_library(j)
+             ? library_path(j, "java/lang/Iterable")
+             : NULL;
 }

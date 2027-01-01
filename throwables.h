@@ -132,14 +132,15 @@ static const char throwable_support[] =
     "    if(e===null)throw new "
     "Error('NullPointerException');this.suppressedErrors.push(e);} "
     "  getSuppressed():any[]{return this.suppressedErrors.slice();} "
-    "  getMessage(): string | null { return this.message; } "
-    "  getLocalizedMessage(): string | null { return this.getMessage(); } "
+    "  getMessage(): string { return this.message; } "
+    "  getLocalizedMessage(): string { return this.getMessage(); } "
     "  getCause(): $JavaThrowable { return this.cause as $JavaThrowable; } "
     "  toString(): string { const m=this.getLocalizedMessage(); return m===null ? "
     "this.typeName : this.typeName+': '+m; } "
     "} "
-    "function $withCause(name: string, cause: $JavaThrowable | null): $JavaThrowable { "
-    " return new $JavaThrowable(name, cause===null ? null : cause.toString(), cause); "
+    "function $withCause(name: string, cause: any, text: (e: any) => string): "
+    "$JavaThrowable { "
+    " return new $JavaThrowable(name, cause===null ? null : text(cause), cause); "
     "} ";
 
 static const char detail_error_support[] =
@@ -224,7 +225,12 @@ static void construct_throwable(Java *j, const ThrowableType *type) {
       write_word(j, ",");
       expression(j, NULL);
     } else {
-      signature = throwable_type(first) || !(type->signatures & 2) ? 4 : 2;
+      int direct;
+      signature = !strcmp(first, "$caught") || throwable_named(j, first) ||
+                          throwable_base(j, class_of(j, first), &direct) ||
+                          !(type->signatures & 2)
+                      ? 4
+                      : 2;
       if (!strcmp(binary, "java.lang.AssertionError")) {
         if (!strcmp(first, "char")) {
           wrap(j, start, "String.fromCharCode(", ")");
@@ -244,7 +250,8 @@ static void construct_throwable(Java *j, const ThrowableType *type) {
     wrap(j, start,
          format(j, "new $DetailError('%s'%s", binary, signature == 1 ? "" : ","), ")");
   } else if (signature == 4) {
-    wrap(j, start, format(j, "$withCause('%s',", binary), ")");
+    j->error_text = 1;
+    wrap(j, start, format(j, "$withCause('%s',", binary), ",$errorText)");
   } else {
     wrap(j, start, format(j, "new $JavaThrowable('%s',", binary),
          signature == 1   ? "null,null,false)"

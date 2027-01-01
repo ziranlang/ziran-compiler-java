@@ -211,6 +211,14 @@ static const char *library_name(Java *j, Name *class) {
  * legal, since a program may only name it. Constructing one is not. */
 static const char *library_value(Java *j, Name *class) {
   if (class->prefix && !class->type) {
+    /* A nested class without an export of its own is a member of its class. */
+    const char *simple = strrchr(class->name, '.');
+    Name *outer = simple ? lookup(j->libraries->classes,
+                                  piece(j, class->name, (size_t)(simple - class->name)))
+                         : NULL;
+    if (outer && outer->type) {
+      return format(j, "%s%s", library_value(j, outer), simple);
+    }
     error(j, format(j, "%s has no binding", class->name));
   }
   const char *name = library_name(j, class);
@@ -231,6 +239,8 @@ static const char *kind_argument(Java *j, const char *kind, int index);
 static const char *join(Java *j, const char *text, const char *more, size_t length) {
   return format(j, "%s%.*s", text, (int)length, more);
 }
+
+static Name *source_class(Java *j, const char *name);
 
 /* A type of the table as a kind of this frontend. */
 static const char *library_kind(Java *j, Name *class, const char *text) {
@@ -256,7 +266,7 @@ static const char *library_kind(Java *j, Name *class, const char *text) {
           lookup(j->libraries->classes, format(j, "%s%s", class->prefix, word + 1));
       out = format(j, "%s%s", out, other ? library_name(j, other) : "Object");
     } else if (!strncmp(word, "java.lang.", 10) && strcmp(word, "java.lang.Runnable") &&
-               strcmp(word, "java.lang.Iterable")) {
+               (strcmp(word, "java.lang.Iterable") || source_class(j, "Iterable"))) {
       out = format(j, "%s%s", out, word + 10);
     } else {
       out = format(j, "%s%s", out, word);
@@ -295,8 +305,6 @@ static const char *seen_kind(Java *j, Name *class, const char *text) {
                        : text;
 }
 
-static Name *source_class(Java *j, const char *name);
-
 /* ---- Classes and their type arguments ---- */
 
 static Name *class_of(Java *j, const char *kind) {
@@ -333,13 +341,24 @@ static const char *typed_arguments(Java *j, const char *out, const char *kind) {
   return strchr(out, '<') ? format(j, "%s>", out) : out;
 }
 
+/* A raw type takes anything in the place of its parameters. */
+static const char *raw_arguments(Java *j, const Name *class, const char *out) {
+  const char *any = "";
+  for (const Name *p = class->parameters; p; p = p->next) {
+    any = format(j, "%s%sany", any, *any ? "," : "");
+  }
+  return *any ? format(j, "%s<%s>", out, any) : out;
+}
+
 static const char *library_storage(Java *j, Name *class, const char *kind) {
   if (!class->type && !class->home) {
     return "any";
   }
   const char *out = library_name(j, class);
   spelling(j, class, out)->used |= 1;
-  return typed_arguments(j, class->home ? out : imported_type(j, out), kind);
+  out = class->home ? out : imported_type(j, out);
+  return strchr(kind, '<') ? typed_arguments(j, out, kind)
+                           : raw_arguments(j, class, out);
 }
 
 static const char *kind_argument(Java *j, const char *kind, int index) {
@@ -1360,7 +1379,7 @@ static const char *class_file(Java *j, const char *top) {
   for (Name *scope = j->imports; scope && !file; scope = scope->next) {
     file = source_import(j, format(j, "%s.%s", scope->name, top), at);
   }
-  return file;
+  return file ? file : language_class(j, top);
 }
 
 /* A class that another file declares, by the name this source can use. */
@@ -1520,6 +1539,20 @@ static const char *scoped_name(Java *j, const char *name) {
   return member_use(j, import->type, member);
 }
 
+/* A static member belongs to the class that declares it, which the class written from
+ * START may only inherit it from. */
+static void inherited_static(Java *j, size_t start, const char *kind,
+                             const char *name) {
+  Name *class = class_of(j, kind);
+  Name *member = class ? find_member(j, kind, name, token_is(&j->l, "(")) : NULL;
+  if (member && member->is_static && member->declaring != class &&
+      (member->declaring->prefix || member->declaring->is_interface)) {
+    const char *owner = static_name(j, member->declaring);
+    j->length = start;
+    write_word(j, owner);
+  }
+}
+
 /* A member of a value or type of KIND, or nothing if the class is not known. */
 static const char *member_access(Java *j, const char *kind, const char *name) {
   int base = !strcmp(kind, "super") && j->descriptor->base;
@@ -1594,6 +1627,11 @@ static void capture_instance(Java *j, size_t start, int statement) {
 }
 
 /* What a class that extends a library class names as its base. */
+static int bound_class(Java *j, const char *kind) {
+  Name *class = class_of(j, kind);
+  return class && class->prefix;
+}
+
 static const char *library_base(Java *j, const char *kind) {
   const char *storage = mapped_type(j, kind), *arguments = strchr(storage, '<');
   return format(j, "%s%s", library_value(j, class_of(j, kind)),
