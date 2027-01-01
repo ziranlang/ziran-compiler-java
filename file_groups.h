@@ -13,6 +13,7 @@ typedef struct JavaFile {
   int tests_arrays;          /* instanceof with an array type. */
   int reflects;              /* Uses the reflection of libGDX. */
   int binds;                 /* Names a package of a bound library. */
+  int opens;                 /* Calls a method that opens the address of a URL. */
 } JavaFile;
 
 /* The groups of a program, found when the first of its files is read. */
@@ -66,6 +67,8 @@ static Name *used_files(Java *j, const char *file, JavaFile *asks) {
         token_is(&unit->l, "getClass") ||
         (selector && (token_is(&unit->l, "class") || token_is(&unit->l, "forName")));
     asks->reflects |= token_is(&unit->l, "ClassReflection");
+    asks->opens |= selector && (token_is(&unit->l, "openConnection") ||
+                                token_is(&unit->l, "openStream"));
     if (token_is(&unit->l, "instanceof")) {
       Lexer look = unit->l;
       do {
@@ -199,6 +202,16 @@ static int java_program(Java *j, const char *file) {
 static int tests_arrays(Java *j) {
   for (JavaFile *known = *program_files(j); known; known = known->next) {
     if (known->tests_arrays) {
+      return 1;
+    }
+  }
+  return 0;
+}
+
+/* Whether some file of the program opens the address of a URL. */
+static int opens_addresses(Java *j) {
+  for (JavaFile *known = *program_files(j); known; known = known->next) {
+    if (known->opens) {
       return 1;
     }
   }

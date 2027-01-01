@@ -6,7 +6,7 @@
 #include <ziran_value.h>
 
 /* The native methods of library/java/lang: rests, stacks that go on later, the
- * environment, the local time and the end of the program. */
+ * environment, the local time, the arguments and the end of the program. */
 
 /* Rests the program for MILLISECONDS. */
 void java_pause(double milliseconds) {
@@ -35,6 +35,18 @@ void java_resume(zx_value stack) {
 
 void java_leave(void) {
   zxv_fiber_yield(zxv_undefined());
+}
+
+/* The words after the name of the program, or none where a host has no command line.
+ * The bare runner is one more word before that name. */
+zx_value java_arguments(void) {
+  zx_value words = zxv_call1(zxv_value_service("process"), zxv_null());
+  if (!zxv_is_array(words) || !zxv_length(words)) {
+    return zxv_array();
+  }
+  zx_value first = zxv_get(words, zxv_number(0));
+  int bare = zxv_truth(zxv_method1(first, "endsWith", zxv_string("ziran-run")));
+  return zxv_method1(words, "slice", zxv_number(1 + bare));
 }
 
 void java_exit(int status) {

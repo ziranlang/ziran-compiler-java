@@ -16,20 +16,34 @@ static int program_threads(Java *j) {
   return file && known_file(j, file);
 }
 
+/* Whether the source from START to the last token names NAME. */
+static int body_names(Java *j, size_t start, const char *name) {
+  const char *text = j->original->text, *end = text + j->l.token.start;
+  size_t length = strlen(name);
+  for (const char *at = text + start; (at = strstr(at, name)) && at < end; at++) {
+    if (!name_character(at[-1]) && !name_character(at[length])) {
+      return 1;
+    }
+  }
+  return 0;
+}
+
 /* What runs main of the class OWNER, and then the threads that it has started. */
 static const char *run_main(Java *j, const char *owner) {
+  const char *arguments =
+      j->reads_arguments ? format(j, "%s()", native_call(j, "arguments")) : "[]";
   if (!program_threads(j)) {
-    return format(j, "%s.main([]);", owner);
+    return format(j, "%s.main(%s);", owner, arguments);
   }
   j->threads = 1;
   native_call(j, "exit");
   return format(
       j,
       "let error: any = null, taken = false; "
-      "try { %s.main([]); } catch (e) { error = e; taken = $Turn.handles(e); } "
+      "try { %s.main(%s); } catch (e) { error = e; taken = $Turn.handles(e); } "
       "$Turn.finish(); if (taken) $native_exit(1); "
       "if (error !== null) throw error;",
-      owner);
+      owner, arguments);
 }
 
 /* The start of a call that enters, leaves or wakes a monitor. */

@@ -536,6 +536,10 @@ static Name *members_of(Java *j, Name *class) {
   const char *row = class->rows;
   class->rows = NULL;
   for (; row && *row && *row != '@'; row += strcspn(row, "\n") + 1) {
+    if (*row == '-') {
+      class->hidden = piece(j, row + 1, strcspn(row, "\n") - 1);
+      continue;
+    }
     if (*row != '=') {
       library_method(j, class, row);
       continue;
@@ -1559,6 +1563,7 @@ static Java *file_header(Java *j, const char *file) {
                  .libraries = j->libraries,
                  .spelled = spelled};
   unicode_input(unit);
+  explicit_types(unit);
   next(unit);
   if (take(unit, "package")) {
     path(unit, 0);

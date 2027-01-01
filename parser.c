@@ -65,7 +65,8 @@ typedef struct Name {
   const char *base;
   int constructors, is_interface, is_final, is_record, is_method;
   int calls_replaceable; /* A bound class whose constructor calls its own methods. */
-  const char *encloser; /* The bound class whose instance a bound inner class has. */
+  const char *encloser;  /* The bound class whose instance a bound inner class has. */
+  const char *hidden; /* The names of a bound class's fields that programs can't see. */
   int arity, by_arity, nullable_array, synth_painter;
   struct Name *arities;
   int lazy, steps;
@@ -154,7 +155,9 @@ typedef struct Java {
   int access, abstract, is_final, is_native, is_private, in_switch, in_constructor,
       char_sequences;
   int synchronized, monitors, auto_closeable, threads;
-  Name *natives; /* Native methods of library/, which host.c has. */
+  Name *natives;       /* Native methods of library/, which host.c has. */
+  int reads_arguments; /* A main method names its parameter. */
+  int other_main;      /* A method named main cannot start the program. */
   Name *descriptor, *literals, *annotations;
   int in_instance;         /* Inside a method or constructor with an instance. */
   int declares_annotation; /* The modifiers ended with the sign of @interface. */
@@ -500,6 +503,7 @@ static const char *throwable_named(Java *j, const char *kind);
 static const char *caught_test(Java *j, const char *error, const char *name);
 static const char *class_object(Java *j, const char *name);
 static int java_program(Java *j, const char *file);
+static int opens_addresses(Java *j);
 static int reflects(Java *j);
 static int same_arity(const Name *class, const Name *constructor);
 static int tests_arrays(Java *j);
@@ -529,6 +533,8 @@ static int nested_source(Java *j);
 static int construct(Java *j, const char *kind, const char *instance);
 static const char *enclosing_argument(Java *j, Name *class, const char *instance);
 static void unicode_input(Java *j);
+static void explicit_types(Java *j);
+static int names_file(Java *j, const char *class);
 static Name *class_of(Java *j, const char *kind);
 
 #include "module_info.h"
@@ -540,6 +546,8 @@ static const char *monitor_call(Java *j, const char *name);
 static const char *native_body(Java *j, const char *name);
 static const char *native_call(Java *j, const char *name);
 static const char *run_main(Java *j, const char *owner);
+static int body_names(Java *j, size_t start, const char *name);
+static int name_character(char c);
 
 #include "library_sources.h"
 
@@ -4233,11 +4241,10 @@ static const char *operand(Java *j, int *bounded) {
       int lambda, arity = count_arguments(j, &lambda);
       int library = class && class->prefix;
       int raw = class && !library && !strchr(name, '<') && strcmp(j->last.text, ">");
-      arity += construct(
-          j, name,
-          library                 ? bound_instance(j, class)
-          : class && class->outer ? outer_instance(j, class->outer)
-                                  : NULL);
+      arity += construct(j, name,
+                         library                 ? bound_instance(j, class)
+                         : class && class->outer ? outer_instance(j, class->outer)
+                                                 : NULL);
       if (take(j, "{")) {
         // An anonymous constructor forwards the evaluated argument list to
         // the superclass. Its lexical environment captures surrounding locals.
@@ -6717,7 +6724,7 @@ static void member(Java *j, int interface) {
       base && !is_static && !strcmp(name, "reduce") &&
       (!strcmp(base, "$JavaTreeScanner") || !strcmp(base, "$JavaDocTreeScanner"));
   int enclosing_main = j->in_main;
-  j->in_main = is_static && !strcmp(name, "main");
+  j->in_main = is_static && !j->descriptor->lexical && !strcmp(name, "main");
   int enclosing_instance = j->in_instance;
   j->in_instance = !is_static;
   j->result = kind;
@@ -6819,7 +6826,11 @@ static void member(Java *j, int interface) {
     if (j->descriptor->lazy && (is_static || constructor)) {
       write_word(j, format(j, "{ %s.$initialize();", j->owner));
     }
+    size_t body = j->l.token.start;
     block_with_parameters(j, constructor ? NULL : j->locals);
+    if (j->in_main && j->locals) {
+      j->reads_arguments |= body_names(j, body, j->locals->name);
+    }
     if (j->descriptor->lazy && (is_static || constructor)) {
       write_word(j, "}");
     }
@@ -6828,12 +6839,13 @@ static void member(Java *j, int interface) {
     }
     j->in_constructor = 0;
   }
-  if (is_static && !strcmp(name, "main")) {
-    if (j->entry || strcmp(kind, "void") || !j->locals || j->locals->next ||
-        strcmp(j->locals->type, "String[]")) {
-      error(j, "expected one static void main(String[] args)");
+  if (j->in_main) {
+    int starts = !strcmp(kind, "void") && j->locals && !j->locals->next &&
+                 !strcmp(j->locals->type, "String[]");
+    if (starts && (!j->entry || names_file(j, j->owner))) {
+      j->entry = j->owner;
     }
-    j->entry = j->owner;
+    j->other_main |= !starts;
   }
   if (is_static && !strcmp(name, "zx_view")) {
     if (j->view || !strcmp(kind, "void") || j->locals) {
@@ -6845,6 +6857,14 @@ static void member(Java *j, int interface) {
   j->in_instance = enclosing_instance;
   j->locals = NULL;
   j->type_parameters = scope;
+}
+
+/* Whether this file has the name of CLASS. */
+static int names_file(Java *j, const char *class) {
+  const char *path = j->original->path, *slash = strrchr(path, '/');
+  const char *name = slash ? slash + 1 : path;
+  size_t length = strlen(class);
+  return !strncmp(name, class, length) && !strcmp(name + length, ".java");
 }
 
 /* Unicode escapes precede tokenization, even inside comments. Only an
@@ -6923,6 +6943,41 @@ static void unicode_input(Java *j) {
   bytes[n] = 0;
   Source *input = source_alloc(original->arena, sizeof *input);
   *input = (Source){original->path, bytes, n, original->arena};
+  j->l.source = input;
+}
+
+/* Blanks the types in Name.<Type>method() and Name::<Type>method, which the arguments
+ * and the use of the result tell as well. */
+static void explicit_types(Java *j) {
+  Source *original = j->l.source;
+  if (!strstr(original->text, ".<") && !strstr(original->text, "::<")) {
+    return;
+  }
+  Source *input = source_alloc(original->arena, sizeof *input);
+  char *bytes = (char *)source_text(original->arena, original->text, original->length);
+  *input = (Source){original->path, bytes, original->length, original->arena};
+  Lexer l = {.source = original, .rules = &java_lexer_rules};
+  lex_next(&l);
+  while (l.token.kind != TOK_END) {
+    int member = token_is(&l, ".") || token_is(&l, ":");
+    lex_next(&l);
+    if (!member || !token_is(&l, "<")) {
+      continue;
+    }
+    size_t start = l.token.start;
+    for (int depth = 1; depth > 0 && l.token.kind != TOK_END;) {
+      lex_next(&l);
+      const char *text = original->text + l.token.start;
+      depth += token_is(&l, "<");
+      if (*text == '>') {
+        depth -= (int)strspn(text, ">");
+      }
+    }
+    lex_next(&l);
+    for (size_t i = start; i < l.token.start; i++) {
+      bytes[i] = bytes[i] == '\n' ? '\n' : ' ';
+    }
+  }
   j->l.source = input;
 }
 
@@ -7407,6 +7462,7 @@ static Node *print_entry(Java *j, Lexer tokens) {
 
 static void java_translate(Java *j) {
   unicode_input(j);
+  explicit_types(j);
   Source *translated = j->l.source;
   if (j->frontend->mark_source && translated->length >= (1u << 20)) {
     size_t words = (translated->length - 1) / 32 + 1;
@@ -7487,6 +7543,9 @@ static Node *java_parse(Frontend *frontend, Source *source, const char **files,
       source_free(&scratch);
       return program;
     }
+  }
+  if (j.other_main && !j.entry && !j.view && !j.group) {
+    error(&j, "expected a static void main(String[] args)");
   }
   if (j.entry) {
     write_word(&j, format(&j, "export function main() { %s }", run_main(&j, j.entry)));
@@ -7922,7 +7981,7 @@ static Node *java_parse(Frontend *frontend, Source *source, const char **files,
     wrap(&j, 0, compare_support, "");
   }
   if (j.network_values) {
-    wrap(&j, 0, jvm_network_value_support, "");
+    wrap(&j, 0, network_support(&j), "");
   }
   if (j.charsets) {
     wrap(&j, 0, charset_support, "");

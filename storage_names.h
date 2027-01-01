@@ -64,6 +64,34 @@ static int shares_property(Java *j, Name *methods, const Name *method,
   return 0;
 }
 
+/* Whether objects of a library base of CLASS have a field of this name. */
+static int library_has_field(Java *j, Name *class, const char *name) {
+  while (class && class->base) {
+    class = class_of(j, seen_kind(j, class, class->base));
+    if (!class || !class->prefix) {
+      continue;
+    }
+    for (Name *m = lookup(members_of(j, class), name); m; m = lookup(m->next, name)) {
+      if (!m->is_method && !m->is_static) {
+        return 1;
+      }
+    }
+    size_t length = strlen(name);
+    for (const char *at = class->hidden; at && (at = strstr(at, name)); at += length) {
+      if (at[-1] == ' ' && (!at[length] || at[length] == ' ')) {
+        return 1;
+      }
+    }
+  }
+  return 0;
+}
+
+/* A property only for this class. A field of the same name has the same mark without
+ * "of", so both can be there. */
+static const char *method_storage(Java *j, const Name *class, const char *name) {
+  return format(j, "%s$of$%s", name, class->name);
+}
+
 /* The property that holds a method: the one of the method that it overrides. */
 static const char *method_slot(Java *j, Name *class, Name *method) {
   Name *known = method->original ? method->original : method;
@@ -90,14 +118,15 @@ static const char *method_slot(Java *j, Name *class, Name *method) {
       if (overrides(j, found, own) && !found->is_private) {
         if (!class->is_interface && shares_property(j, all, own, other)) {
           known->reached = other;
-          return known->slot = format(j, "%s$%s", slot, class->name);
+          return known->slot = method_storage(j, class, slot);
         }
         return known->slot = other;
       }
       hides |= !strcmp(other, slot);
     }
   }
-  return known->slot = hides ? format(j, "%s$%s", slot, class->name) : slot;
+  hides = hides || (!method->is_static && library_has_field(j, class, slot));
+  return known->slot = hides ? method_storage(j, class, slot) : slot;
 }
 
 /* ---- Overloads of a library ----
