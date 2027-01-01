@@ -135,6 +135,8 @@ typedef struct Java {
   const char *owner, *entry, *view, *result, *package;
   Name *members, *locals, *declared_types, *type_parameters;
   Name *bound_types, *local_names;
+  Name *outside_types; /* Classes that other languages write, without Java types. */
+  int outside_call;
   Name *needed; /* Modules that run because a member works only with them. */
   Name *units;
   Libraries *libraries;
@@ -1110,6 +1112,10 @@ static void binding(Java *j, const char *name, const char *simple, size_t at,
             : NULL;
   if (local) {
     target = binding_table(j, local, name, at, target);
+  }
+  const char *kind = target ? strrchr(target, '.') : NULL;
+  if (kind && strcmp(kind, ".java")) {
+    declare(j, &j->outside_types, simple, NULL, 0);
   }
   char **names = NULL;
   int count = host_list(directory, &names);
@@ -2523,8 +2529,11 @@ static int null_branch(Java *j);
 static void statement(Java *j);
 static const char *switch_value(Java *j, size_t start);
 
+static void outside_argument(Java *j);
+
 static int argument_list(Java *j, const char *first) {
-  int count = 0;
+  int count = 0, outside = j->outside_call;
+  j->outside_call = 0;
   expect(j, "(");
   write_word(j, "(");
   if (first) {
@@ -2536,7 +2545,10 @@ static int argument_list(Java *j, const char *first) {
   if (!token_is(&j->l, ")")) {
     for (;;) {
       count++;
-      if (!null_branch(j)) {
+      if (null_branch(j)) {
+      } else if (outside) {
+        outside_argument(j);
+      } else {
         expression(j, NULL);
       }
       if (!take(j, ",")) {
@@ -3052,6 +3064,24 @@ static void library_argument(Java *j, Name *method, const char *parameter, size_
                              size_t end, const char *kind);
 
 #include "members.h"
+
+static int primitive_kind(const char *kind);
+
+/* An argument for code in another language, which knows plain numbers only. */
+static void outside_argument(Java *j) {
+  size_t start = j->length;
+  if (lambda_parameters(j) != LAMBDA_NONE) {
+    expression(j, NULL);
+    return;
+  }
+  const char *kind = operation(j, 2);
+  if (holds_box(j, kind) || (!primitive_kind(kind) && strcmp(kind, "String") &&
+                             !strchr(kind, '[') && !class_of(j, kind))) {
+    j->wrappers = 1;
+    wrap(j, start, "$plain(", ")");
+  }
+}
+
 #include "method_references.h"
 #include "library_results.h"
 #include "storage_names.h"
@@ -5265,6 +5295,7 @@ static const char *operand(Java *j, int *bounded) {
         }
         continue;
       }
+      j->outside_call = token_is(&j->l, "(") && lookup(j->outside_types, kind);
       Name *owner = reified_declaration(j, kind);
       if (j->descriptor && j->descriptor->synth_painter && !strcmp(kind, "super")) {
         owner = lookup(j->declared_types, j->descriptor->base);

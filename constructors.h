@@ -70,6 +70,7 @@ static int construct(Java *j, const char *kind, const char *instance) {
   j->factory = NULL;
   if (!class || (!class->prefix && !lambda && !shared_arity(class) &&
                  !changes_arguments(j, class))) {
+    j->outside_call = lookup(j->outside_types, kind) != NULL;
     argument_list(j, NULL);
   } else {
     j->chosen = NULL;

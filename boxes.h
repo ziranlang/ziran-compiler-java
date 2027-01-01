@@ -16,7 +16,8 @@ static const char box_support[] =
 
 static const char box_imports[] =
     "$PrimitiveBox,$null,$boxNumber,$boxFloat,$boxDouble,$boxLong,$boxShort,$boxByte,"
-    "$boxCharacter,$unbox,$unboxLong,$castBox,$boxIs,$asNumber,$boxCompare,$boxHash,$"
+    "$boxCharacter,$unbox,$plain,$unboxLong,$castBox,$boxIs,$asNumber,$boxCompare,$"
+    "boxHash,$"
     "boxString,"
     "$wrapper,$compareWhole,$compareLong,$builderDecimal,$floatText";
 

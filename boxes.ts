@@ -288,6 +288,11 @@ export function $boxNumber(t: string, v: any): any {
   return $boxCharacter(v);
 }
 
+/** What code in another language gets, which knows only plain numbers. */
+export function $plain(v: any): any {
+  return v instanceof $PrimitiveBox ? v.v : v;
+}
+
 /** The plain value of an object of one of these classes. */
 export function $unbox(v: any): number {
   return typeof v === "number" ? v : v === null || v === undefined ? $null() : v.$box ? v.v : v;

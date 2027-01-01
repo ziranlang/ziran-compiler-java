@@ -1,11 +1,26 @@
 /* ---- Property names of fields and methods ---- */
 
+/* Whether NAME is a property that the objects of an exception class have already. */
+static int error_property(Java *j, Name *class, const char *name) {
+  static const char *const names[] = {
+      "name",     "message",          "stack",           "cause", "typeName",
+      "baseName", "suppressedErrors", "causeInitialized"};
+  int direct;
+  for (size_t i = 0; i < sizeof(names) / sizeof(*names); i++) {
+    if (!strcmp(name, names[i])) {
+      return throwable_base(j, class, &direct) != NULL;
+    }
+  }
+  return 0;
+}
+
 /* The name of a field in its object. Java keeps a field apart from a method of the
  * same name and from all fields of the base classes. */
 static const char *field_storage(Java *j, Name *class, const Name *field) {
   const char *name = field->name;
   const Name *other = named_member(class->members, name, 1);
-  int shared = other && other->is_method;
+  int shared = (other && other->is_method) ||
+               (!field->is_static && error_property(j, class, name));
   for (Name *base = class; !shared && !field->is_static && base->base;) {
     base = class_of(j, seen_kind(j, base, base->base));
     if (!base) {
@@ -153,7 +168,8 @@ static const char *method_slot(Java *j, Name *class, Name *method) {
       hides |= !strcmp(other, slot);
     }
   }
-  hides = hides || (!method->is_static && library_has_field(j, class, slot));
+  hides = hides || (!method->is_static && (library_has_field(j, class, slot) ||
+                                           error_property(j, class, slot)));
   return known->slot = hides ? method_storage(j, class, slot) : slot;
 }
 

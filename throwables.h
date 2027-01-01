@@ -172,6 +172,9 @@ static const char throwable_support[] =
     "  getMessage(): string { return this.message; } "
     "  getLocalizedMessage(): string { return this.getMessage(); } "
     "  getCause(): $JavaThrowable { return this.cause as $JavaThrowable; } "
+    /* Code in other languages reads the simple name of the class from NAME. */
+    "  get name():string{const t=this.typeName;"
+    "return t.substring(Math.max(t.lastIndexOf('.'),t.lastIndexOf('$'))+1);} "
     "  toString(): string { const m=this.getLocalizedMessage(); return m===null ? "
     "this.typeName : this.typeName+': '+m; } "
     "} "
