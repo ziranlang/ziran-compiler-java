@@ -1,5 +1,9 @@
 package java.util.concurrent;
 
+import java.security.PrivilegedAction;
+import java.security.PrivilegedExceptionAction;
+import java.util.List;
+
 /** Makes executors. */
 public class Executors {
   private static int pools;
@@ -30,6 +34,85 @@ public class Executors {
 
   public static Callable<Object> callable(Runnable work) {
     return callable(work, null);
+  }
+
+  public static Callable<Object> callable(PrivilegedAction<?> work) {
+    if (work == null) throw new NullPointerException();
+    return () -> work.run();
+  }
+
+  public static Callable<Object> callable(PrivilegedExceptionAction<?> work) {
+    if (work == null) throw new NullPointerException();
+    return () -> work.run();
+  }
+
+  /** Only the methods of the interface, and not those of the class behind it. */
+  private static class Plain extends AbstractExecutorService {
+    private final ExecutorService executor;
+
+    Plain(ExecutorService executor) {
+      this.executor = executor;
+    }
+
+    public void execute(Runnable work) {
+      executor.execute(work);
+    }
+
+    public void shutdown() {
+      executor.shutdown();
+    }
+
+    public List<Runnable> shutdownNow() {
+      return executor.shutdownNow();
+    }
+
+    public boolean isShutdown() {
+      return executor.isShutdown();
+    }
+
+    public boolean isTerminated() {
+      return executor.isTerminated();
+    }
+
+    public boolean awaitTermination(long time, TimeUnit unit) throws InterruptedException {
+      return executor.awaitTermination(time, unit);
+    }
+  }
+
+  private static class PlainScheduled extends Plain implements ScheduledExecutorService {
+    private final ScheduledExecutorService planner;
+
+    PlainScheduled(ScheduledExecutorService planner) {
+      super(planner);
+      this.planner = planner;
+    }
+
+    public ScheduledFuture<?> schedule(Runnable work, long delay, TimeUnit unit) {
+      return planner.schedule(work, delay, unit);
+    }
+
+    public <V> ScheduledFuture<V> schedule(Callable<V> work, long delay, TimeUnit unit) {
+      return planner.schedule(work, delay, unit);
+    }
+
+    public ScheduledFuture<?> scheduleAtFixedRate(Runnable work, long delay, long period, TimeUnit unit) {
+      return planner.scheduleAtFixedRate(work, delay, period, unit);
+    }
+
+    public ScheduledFuture<?> scheduleWithFixedDelay(Runnable work, long delay, long pause, TimeUnit unit) {
+      return planner.scheduleWithFixedDelay(work, delay, pause, unit);
+    }
+  }
+
+  public static ExecutorService unconfigurableExecutorService(ExecutorService executor) {
+    if (executor == null) throw new NullPointerException();
+    return new Plain(executor);
+  }
+
+  public static ScheduledExecutorService unconfigurableScheduledExecutorService(
+      ScheduledExecutorService executor) {
+    if (executor == null) throw new NullPointerException();
+    return new PlainScheduled(executor);
   }
 
   public static ExecutorService newFixedThreadPool(int threads) {

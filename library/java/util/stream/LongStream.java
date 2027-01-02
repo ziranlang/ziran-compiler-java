@@ -6,6 +6,7 @@ import java.util.Iterator;
 import java.util.LongSummaryStatistics;
 import java.util.OptionalDouble;
 import java.util.OptionalLong;
+import java.util.PrimitiveIterator;
 import java.util.function.BiConsumer;
 import java.util.function.LongBinaryOperator;
 import java.util.function.LongConsumer;
@@ -19,9 +20,13 @@ import java.util.function.ObjLongConsumer;
 import java.util.function.Supplier;
 
 /** A chain of steps over numbers of the type long. */
-public class LongStream implements AutoCloseable {
+public class LongStream implements BaseStream<Long, LongStream> {
   private final Iterator<Long> source;
   private boolean linked;
+  /** How many values the source has, or -1 if it does not know. */
+  long size = -1;
+  /** Whether each value of the source is larger than the one before. */
+  boolean rises;
   private Runnable closing;
 
   LongStream(Iterator<Long> source, Runnable closing) {
@@ -85,7 +90,7 @@ public class LongStream implements AutoCloseable {
   }
 
   public static LongStream of(long... values) {
-    return new LongStream(new Ahead<Long>() {
+    LongStream all = new LongStream(new Ahead<Long>() {
       private int at;
 
       boolean advance() {
@@ -94,6 +99,8 @@ public class LongStream implements AutoCloseable {
         return true;
       }
     }, null);
+    all.size = values.length;
+    return all;
   }
 
   public static LongStream iterate(long seed, LongUnaryOperator next) {
@@ -140,7 +147,7 @@ public class LongStream implements AutoCloseable {
   }
 
   public static LongStream range(long from, long to) {
-    return new LongStream(new Ahead<Long>() {
+    LongStream all = new LongStream(new Ahead<Long>() {
       private long at = from;
 
       boolean advance() {
@@ -149,6 +156,9 @@ public class LongStream implements AutoCloseable {
         return true;
       }
     }, null);
+    all.size = Math.max(0, to - from);
+    all.rises = true;
+    return all;
   }
 
   public static LongStream rangeClosed(long from, long to) {
@@ -429,8 +439,8 @@ public class LongStream implements AutoCloseable {
     return findFirst();
   }
 
-  public Iterator<Long> iterator() {
-    return take();
+  public PrimitiveIterator.OfLong iterator() {
+    return new LongCursor(take());
   }
 
   public boolean isParallel() {

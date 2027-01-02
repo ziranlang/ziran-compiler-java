@@ -1282,7 +1282,13 @@ static const char *typed_call(Java *j, const char *receiver, const char *name,
       j->written = NULL;
       int gives =
           !parameters && lambda_choice(j, methods, i, count) ? lambda_gives(j) : -1;
-      for (Name *m = methods; m && !target; m = m->next) {
+      /* A lambda that names the type of its parameter prefers the method for it. */
+      int exact = parameters > 0 && parameters != LAMBDA_REFERENCE && given[0];
+      for (Name *m = methods; (m || exact) && !target; m = m ? m->next : NULL) {
+        if (!m) {
+          exact = 0;
+          m = methods;
+        }
         chosen = m;
         formal = fits(m, count) ? parameter_kind(j, m, i, count) : "";
         const char *kind = *formal ? lambda_kind(j, m, kinds, i, formal, given) : "";
@@ -1290,7 +1296,8 @@ static const char *typed_call(Java *j, const char *receiver, const char *name,
         if (method &&
             (parameters == LAMBDA_REFERENCE ||
              names_count(method->arguments) == parameters) &&
-            (gives < 0 || gives == (strcmp(method->type, "void") != 0))) {
+            (gives < 0 || gives == (strcmp(method->type, "void") != 0)) &&
+            (!exact || !strcmp(method->arguments->type, given[0]))) {
           target = kind;
         }
       }

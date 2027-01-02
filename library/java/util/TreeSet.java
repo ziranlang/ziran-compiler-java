@@ -22,7 +22,7 @@ public class TreeSet<E> extends TreeKeys<E> {
   }
 
   /** A part of another set. */
-  private TreeSet(NavigableMap<E, Object> part, boolean shared) {
+  TreeSet(NavigableMap<E, Object> part, boolean shared) {
     super(part);
   }
 

@@ -8,6 +8,8 @@ public class TreeMap<K, V> extends AbstractTree<K, V> {
   final Comparator<Object> order;
   int count;
   int changes;
+  /** Whether a walk goes on while the map changes. */
+  boolean shared;
 
   public TreeMap() {
     order = null;
@@ -174,8 +176,12 @@ public class TreeMap<K, V> extends AbstractTree<K, V> {
     return (Comparator<K>) order;
   }
 
+  TreeView<K, V> view(boolean down, int lowBound, Object low, int highBound, Object high) {
+    return new TreeView<K, V>(this, down, lowBound, low, highBound, high);
+  }
+
   private TreeView<K, V> whole(boolean down) {
-    return new TreeView<K, V>(this, down, 0, null, 0, null);
+    return view(down, 0, null, 0, null);
   }
 
   NavigableMap<K, V> part(int fromBound, K from, int toBound, K to) {

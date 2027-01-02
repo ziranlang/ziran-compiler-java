@@ -1,7 +1,7 @@
 package java.util;
 
 /** A table of chains with the sizes, and so with the order, of the one in the JDK. */
-public class Hashtable<K, V> extends EntryMap<K, V> {
+public class Hashtable<K, V> extends EntryMap<K, V> implements Dictionary<K, V> {
   Object[] table;
   int count;
   int changes;

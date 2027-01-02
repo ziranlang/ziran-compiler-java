@@ -59,6 +59,14 @@ public enum TimeUnit {
     return DAYS.convert(amount, this);
   }
 
+  public void timedWait(Object monitor, long amount) throws InterruptedException {
+    if (amount > 0) monitor.wait(toMillis(amount), (int) (toNanos(amount) % 1000000));
+  }
+
+  public void timedJoin(Thread thread, long amount) throws InterruptedException {
+    if (amount > 0) thread.join(toMillis(amount), (int) (toNanos(amount) % 1000000));
+  }
+
   public void sleep(long amount) throws InterruptedException {
     if (amount > 0) {
       Thread.sleep(toMillis(amount), (int) (toNanos(amount) % 1000000));

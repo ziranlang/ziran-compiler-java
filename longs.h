@@ -157,29 +157,63 @@ static int long_literal(const Lexer *l) {
          (token_is(&look, "L") || token_is(&look, "l"));
 }
 
+/* The other variables that a declaration of long values has after the one at L. */
+static void declare_more_longs(Java *j, Lexer l, Name **wide) {
+  for (int depth = 0; l.token.kind != TOK_END && depth >= 0 && !token_is(&l, ";");) {
+    int comma = !depth && token_is(&l, ",");
+    depth += token_is(&l, "(") || token_is(&l, "[") || token_is(&l, "{");
+    depth -= token_is(&l, ")") || token_is(&l, "]") || token_is(&l, "}");
+    lex_next(&l);
+    if (comma) {
+      const char *name = l.token.kind == TOK_NAME ? l.token.text : NULL;
+      lex_next(&l);
+      if (!name || !(token_is(&l, "=") || token_is(&l, ",") || token_is(&l, ";") ||
+                     token_is(&l, "["))) {
+        return; /* The next parameter of a method. */
+      }
+      declare(j, wide, name, NULL, 0);
+    }
+  }
+}
+
 /* Whether a source needs all 64 bits of a long: a large constant, the bits of a double,
- * random values, or a product, a shift or an exclusive or of a long. */
-static int needs_big_longs(Java *j, Source *source) {
-  static const char *const names[] = {"nextLong",         "RandomXS128",
-                                      "doubleToLongBits", "doubleToRawLongBits",
-                                      "longBitsToDouble", "multiplyHigh",
-                                      "toUnsignedLong",   "parseUnsignedLong",
-                                      "summarizingLong",  "LongSummaryStatistics",
-                                      "BigInteger",       "readLong",
-                                      "LongBuffer",       "asLongBuffer"},
+ * random values, a product, a shift or an exclusive or of a long, or a sum of two. The
+ * LIBRARY does much of it with small numbers, so only its large constants count. */
+static int needs_big_longs(Java *j, Source *source, int library) {
+  static const char *const names[] = {"nextLong",          "RandomXS128",
+                                      "doubleToLongBits",  "doubleToRawLongBits",
+                                      "longBitsToDouble",  "multiplyHigh",
+                                      "toUnsignedLong",    "parseUnsignedLong",
+                                      "summarizingLong",   "LongSummaryStatistics",
+                                      "BigInteger",        "readLong",
+                                      "LongBuffer",        "asLongBuffer",
+                                      "LongStream",        "mapToLong",
+                                      "asLongStream",      "LongBinaryOperator",
+                                      "LongUnaryOperator", "estimateSize"},
                            *const members[] = {"MAX_VALUE",      "MIN_VALUE",
                                                "reverse",        "reverseBytes",
                                                "rotateLeft",     "rotateRight",
                                                "highestOneBit",  "toUnsignedString",
                                                "divideUnsigned", "remainderUnsigned",
-                                               "expand"},
-                           *const operators[] = {"*", "*=", "<<", "<<=", "^", "^="};
+                                               "expand",         "parseLong",
+                                               "decode"},
+                           *const operators[] = {
+                               "*", "*=", "<<", "<<=", "^", "^=", ">>>", ">>>="};
   Lexer l = {.source = source, .rules = &java_lexer_rules};
   Name *wide = NULL;
   int before = 0; /* Whether the token before is a long. */
+  int closed = 0; /* Whether it ends a call or an index. */
+  int held = 0;   /* Whether Long is the type argument of a collection. */
   int bytes = strstr(source->text, "ByteBuffer") != NULL;
   lex_next(&l);
   while (l.token.kind != TOK_END) {
+    if (library) {
+      if (long_literal(&l) && l.token.number > 9007199254740991.0) {
+        return 1;
+      }
+      lex_next(&l);
+      continue;
+    }
     for (size_t i = 0; l.token.kind == TOK_NAME && i < sizeof names / sizeof *names;
          i++) {
       if (token_is(&l, names[i])) {
@@ -222,15 +256,28 @@ static int needs_big_longs(Java *j, Source *source) {
       lex_next(&next);
       int after = long_literal(&next) || lookup(wide, next.token.text);
       if ((before && !strpbrk(next.token.text, ".fF")) ||
-          (before && next.token.kind != TOK_NUMBER) || after) {
+          (before && next.token.kind != TOK_NUMBER) || after ||
+          (held && !strcmp(operators[i], "*"))) {
         return 1;
       }
     }
+    if ((before || closed) && (token_is(&l, "+") || token_is(&l, "+="))) {
+      Lexer next = l;
+      lex_next(&next);
+      if (lookup(wide, next.token.text)) {
+        return 1;
+      }
+    }
+    closed = token_is(&l, ")") || token_is(&l, "]");
     if (token_is(&l, "long") || token_is(&l, "Long")) {
       Lexer look = l;
       lex_next(&look);
+      held |= token_is(&l, "Long") && (token_is(&look, ">") || token_is(&look, ","));
+      while (token_take(&look, "[") || token_take(&look, "]")) {
+      }
       if (look.token.kind == TOK_NAME) {
         declare(j, &wide, look.token.text, NULL, 0);
+        declare_more_longs(j, look, &wide);
       }
     }
     int literal = long_literal(&l);

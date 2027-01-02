@@ -84,6 +84,21 @@ public abstract class AbstractExecutorService implements ExecutorService {
 
   @Override
   public <T> T invokeAny(Collection<? extends Callable<T>> works) throws InterruptedException, ExecutionException {
+    try {
+      return any(works, false, 0);
+    } catch (TimeoutException e) {
+      throw new IllegalStateException(e);
+    }
+  }
+
+  @Override
+  public <T> T invokeAny(Collection<? extends Callable<T>> works, long time, TimeUnit unit)
+      throws InterruptedException, ExecutionException, TimeoutException {
+    return any(works, true, System.nanoTime() + unit.toNanos(time));
+  }
+
+  private <T> T any(Collection<? extends Callable<T>> works, boolean timed, long end)
+      throws InterruptedException, ExecutionException, TimeoutException {
     if (works.isEmpty()) throw new IllegalArgumentException();
     ExecutorCompletionService<T> ended = new ExecutorCompletionService<T>(this);
     List<Future<T>> tasks = new ArrayList<>(works.size());
@@ -92,7 +107,9 @@ public abstract class AbstractExecutorService implements ExecutorService {
     try {
       for (int i = 0; i < tasks.size(); i++) {
         try {
-          return ended.take().get();
+          Future<T> first = timed ? ended.poll(end - System.nanoTime(), TimeUnit.NANOSECONDS) : ended.take();
+          if (first == null) throw new TimeoutException();
+          return first.get();
         } catch (ExecutionException e) {
           failure = e;
         }

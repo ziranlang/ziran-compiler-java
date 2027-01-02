@@ -110,6 +110,19 @@ static int library_default(Java *j, Name *method) {
   return has_library_body(method) && !instead_by_class(j, j->descriptor, method);
 }
 
+/* Whether an interface below that of METHOD has another default in its place, such as
+ * forEachRemaining(IntConsumer) for forEachRemaining(Consumer). */
+static int covered_default(Java *j, Name *methods, Name *method, const char *slot) {
+  for (Name *m = methods; m; m = m->next) {
+    if (m->is_default && m->declaring != method->declaring &&
+        !strcmp(m->name, method->name) && !strcmp(member_slot(j, m, 1), slot) &&
+        subclass_of(j, m->declaring->name, method->declaring, 0)) {
+      return 1;
+    }
+  }
+  return 0;
+}
+
 static void inherit_defaults(Java *j) {
   Name *done = NULL;
   for (Name *i = j->descriptor->interfaces; i; i = i->next) {
@@ -124,7 +137,8 @@ static void inherit_defaults(Java *j) {
         continue;
       }
       const char *slot = m->is_default ? member_slot(j, m, 1) : NULL;
-      if (!slot || lookup(done, slot) || !uses_default(j, j->descriptor, m)) {
+      if (!slot || lookup(done, slot) || covered_default(j, methods, m, slot) ||
+          !uses_default(j, j->descriptor, m)) {
         continue;
       }
       declare(j, &done, slot, NULL, 0);
@@ -196,8 +210,9 @@ static const char loop_support[] =
 
 static int loops_itself(const Name *class, const Name *method) {
   return method->is_default &&
-         (!strcmp(method->name, "forEachRemaining") ||
-          (!strcmp(method->name, "forEach") && !strcmp(class->name, "Iterable")));
+         (!strcmp(method->name, "forEachRemaining")
+              ? !strcmp(class->name, "Iterator")
+              : !strcmp(method->name, "forEach") && !strcmp(class->name, "Iterable"));
 }
 
 /* A call of one of the two on a value of KIND, which is written from START. */
@@ -209,6 +224,16 @@ static const char *loop_method(Java *j, size_t start, const char *kind,
   }
   Name *own = find_member(j, kind, name, 1);
   const char *action = NULL;
+  if (own && remaining) {
+    /* An iterator of numbers has two: one for the numbers and one for their objects. */
+    Name *all = NULL;
+    collect_members(j, kind, name, 1, &all, 0);
+    for (; all; all = all->next) {
+      if (strcmp(all->declaring->name, own->declaring->name)) {
+        return NULL;
+      }
+    }
+  }
   if (own) {
     action = loops_itself(own->declaring, own->original) ? own->arguments->type : NULL;
   } else if (!remaining) {

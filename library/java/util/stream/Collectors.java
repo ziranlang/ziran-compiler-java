@@ -15,6 +15,8 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ConcurrentMap;
 import java.util.function.BiConsumer;
 import java.util.function.BiFunction;
 import java.util.function.BinaryOperator;
@@ -170,6 +172,46 @@ public class Collectors {
     });
   }
 
+  public static <T, K> Collector<T, Map<K, Object>, ConcurrentMap<K, List<T>>> groupingByConcurrent(
+      Function<T, K> key) {
+    return groupingByConcurrent(key, toList());
+  }
+
+  public static <T, K, A, D> Collector<T, Map<K, Object>, ConcurrentMap<K, D>> groupingByConcurrent(
+      Function<T, K> key, Collector<T, A, D> next) {
+    Supplier<ConcurrentMap<K, D>> create = () -> new ConcurrentHashMap<K, D>();
+    return groupingBy(key, create, next);
+  }
+
+  public static <T, K, A, D, M extends ConcurrentMap<K, D>> Collector<T, Map<K, Object>, M> groupingByConcurrent(
+      Function<T, K> key, Supplier<M> create, Collector<T, A, D> next) {
+    return groupingBy(key, create, next);
+  }
+
+  public static <T, K, U> Collector<T, ConcurrentMap<K, U>, ConcurrentMap<K, U>> toConcurrentMap(
+      Function<T, K> key, Function<T, U> value) {
+    return Collector.of(() -> new ConcurrentHashMap<K, U>(), (all, item) -> {
+      K name = Objects.requireNonNull(key.apply(item));
+      U next = Objects.requireNonNull(value.apply(item));
+      U old = all.putIfAbsent(name, next);
+      if (old != null) {
+        throw new IllegalStateException(
+            "Duplicate key " + name + " (attempted merging values " + old + " and " + next + ")");
+      }
+    }, (a, b) -> Collectors.never(a, b));
+  }
+
+  public static <T, K, U> Collector<T, ConcurrentMap<K, U>, ConcurrentMap<K, U>> toConcurrentMap(
+      Function<T, K> key, Function<T, U> value, BinaryOperator<U> join) {
+    return toConcurrentMap(key, value, join, () -> new ConcurrentHashMap<K, U>());
+  }
+
+  public static <T, K, U, M extends ConcurrentMap<K, U>> Collector<T, M, M> toConcurrentMap(
+      Function<T, K> key, Function<T, U> value, BinaryOperator<U> join, Supplier<M> create) {
+    return Collector.of(create, (all, item) -> all.merge(key.apply(item), value.apply(item), join),
+        (a, b) -> Collectors.never(a, b));
+  }
+
   public static <T> Collector<T, Map<Boolean, Object>, Map<Boolean, List<T>>> partitioningBy(Predicate<T> test) {
     return partitioningBy(test, toList());
   }
@@ -211,6 +253,11 @@ public class Collectors {
   public static <T, K, U> Collector<T, Map<K, U>, Map<K, U>> toUnmodifiableMap(Function<T, K> key,
       Function<T, U> value) {
     return collectingAndThen(toMap(key, value), all -> Map.copyOf(all));
+  }
+
+  public static <T, K, U> Collector<T, Map<K, U>, Map<K, U>> toUnmodifiableMap(Function<T, K> key,
+      Function<T, U> value, BinaryOperator<U> join) {
+    return collectingAndThen(toMap(key, value, join), all -> Map.copyOf(all));
   }
 
   public static <T, A, B, X, Y, R> Collector<T, Object[], R> teeing(Collector<T, A, X> first, Collector<T, B, Y> second,

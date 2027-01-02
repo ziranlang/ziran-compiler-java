@@ -10,7 +10,9 @@ typedef struct JavaFile {
   unsigned index, low, size;
   int stacked, placed;
   int asks_classes, library; /* Class literals or getClass, and bound libraries. */
+  int names_classes;         /* Asks for the name of the class of an object. */
   int tests_arrays;          /* instanceof with an array type. */
+  int tests_functions;       /* instanceof with a functional interface of the JDK. */
   int reflects;              /* Uses the reflection of libGDX. */
   int reads_json;            /* Names the class Json. */
   int binds;                 /* Names a package of a bound library. */
@@ -90,7 +92,7 @@ static Name *used_files(Java *j, const char *file, JavaFile *asks) {
   Name *files = NULL, *seen = NULL;
   asks->binds = binds_library(unit);
   asks->dates = names_calendar(unit) && !library_source(j, file);
-  asks->big_longs = needs_big_longs(j, unit->l.source) && !library_source(j, file);
+  asks->big_longs = needs_big_longs(j, unit->l.source, library_source(j, file));
   for (Name *class = unit->declared_types; class; class = class->next) {
     add_file(j, &files, class->type ? class_file(unit, class->name) : NULL, file);
   }
@@ -103,6 +105,12 @@ static Name *used_files(Java *j, const char *file, JavaFile *asks) {
         !lookup(seen, name)) {
       declare(j, &seen, name, NULL, 0);
       add_file(j, &files, class_file(unit, name), file);
+    }
+    if (token_is(&unit->l, "getClass")) {
+      Lexer look = unit->l;
+      lex_next(&look);
+      asks->names_classes |= token_take(&look, "(") && token_take(&look, ")") &&
+                             token_take(&look, ".") && token_is(&look, "getName");
     }
     asks->asks_classes |=
         token_is(&unit->l, "getClass") ||
@@ -117,6 +125,9 @@ static Name *used_files(Java *j, const char *file, JavaFile *asks) {
         selector && (token_is(&unit->l, "setOut") || token_is(&unit->l, "setErr"));
     if (token_is(&unit->l, "instanceof")) {
       Lexer look = unit->l;
+      lex_next(&look);
+      asks->tests_functions |= tested_function(unit, look.token.text) != NULL;
+      look = unit->l;
       do {
         lex_next(&look);
       } while (look.token.kind == TOK_NAME || token_is(&look, "."));
@@ -230,7 +241,8 @@ static JavaFile *java_file(Java *j, const char *file) {
 }
 
 /* Whether a file of the program asks for classes: 2 if it uses a bound library also.
- * The classes of the Java library itself stay as they are. */
+ * The classes of the Java library itself stay as they are, and it asks only for the
+ * names of the classes that extend its own. */
 static int java_program(Java *j, const char *file) {
   int asks = 0, library = 0;
   const char *own = library_folder(j);
@@ -238,10 +250,21 @@ static int java_program(Java *j, const char *file) {
     return 0;
   }
   for (JavaFile *known = *program_files(j); known; known = known->next) {
-    asks |= known->asks_classes && strncmp(known->file, own, strlen(own));
+    asks |= strncmp(known->file, own, strlen(own)) ? known->asks_classes
+                                                   : known->names_classes;
     library |= known->library;
   }
   return asks ? 1 + library : 0;
+}
+
+/* Whether some file of the program asks for which interface of the JDK a lambda is. */
+static int tests_functions(Java *j) {
+  for (JavaFile *known = *program_files(j); known; known = known->next) {
+    if (known->tests_functions) {
+      return 1;
+    }
+  }
+  return 0;
 }
 
 /* Whether some file of the program asks what kind of array a value is. */
@@ -258,7 +281,7 @@ static int tests_arrays(Java *j) {
 static int program_needs_big_longs(Java *j) {
   const JavaFile *known = *program_files(j);
   if (!known) {
-    return needs_big_longs(j, j->l.source);
+    return needs_big_longs(j, j->l.source, 0);
   }
   while (known && !known->big_longs) {
     known = known->next;

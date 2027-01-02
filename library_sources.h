@@ -51,14 +51,21 @@ static const Name *library_reads_any(Java *j) {
 
 /* Whether NAME is in a package that always comes from library/. */
 static int shipped_package(const char *name) {
-  static const char *const packages[] = {"java.math.", "java.io.", "java.nio.",
-                                         "java.util.zip.", "java.util.jar."};
+  static const char *const packages[] = {
+      "java.math.",     "java.io.",       "java.nio.",     "java.util.zip.",
+      "java.util.jar.", "java.security.", "java.lang.ref."};
   for (size_t i = 0; i < sizeof packages / sizeof *packages; i++) {
     if (!strncmp(name, packages[i], strlen(packages[i]))) {
       return 1;
     }
   }
   return 0;
+}
+
+/* Whether the source has the listeners of the window toolkit, which are of any type. */
+static int awt_listeners(Java *j) {
+  const char *text = j->l.source->text;
+  return strstr(text, "java.awt.") || strstr(text, "javax.swing.");
 }
 
 /* The file of a class of java.util or a package in it, or of one of the packages above;
@@ -68,7 +75,8 @@ static const char *library_file(Java *j, const char *name) {
     return NULL; /* The buffers of a library that the program uses. */
   }
   if ((!shipped_package(name) && strncmp(name, "java.util.", 10)) ||
-      (!strcmp(name, "java.util.Date") && jdk_dates(j))) {
+      (!strcmp(name, "java.util.Date") && jdk_dates(j)) ||
+      (!strcmp(name, "java.util.EventListener") && awt_listeners(j))) {
     return NULL;
   }
   char *path = source_text(j->l.source->arena, name, strlen(name));
@@ -159,12 +167,6 @@ static int uses_library(Java *j) {
           break;
         }
         lex_next(&part);
-      }
-    } else if (member && token_is(&look, "spliterator")) {
-      Lexer call = look;
-      lex_next(&call);
-      if (token_is(&call, "(")) {
-        j->library_sources = 2;
       }
     }
   }

@@ -3,7 +3,7 @@ package java.util;
 import java.util.Comparator;
 import java.util.function.UnaryOperator;
 
-public class ArrayList<E> extends AbstractList<E> {
+public class ArrayList<E> extends AbstractList<E> implements RandomAccess {
   Object[] items;
   int count;
   /** 1: the size is fixed, 2: nothing can change. */

@@ -23,7 +23,7 @@ class TreeCursor<K, V> implements Iterator<Map.Entry<K, V>> {
 
   public Map.Entry<K, V> next() {
     if (next == null) throw new NoSuchElementException();
-    if (changes != tree.changes) throw new ConcurrentModificationException();
+    if (changes != tree.changes && !tree.shared) throw new ConcurrentModificationException();
     last = next;
     next = map.near(last.key, false, false);
     return last;
@@ -31,7 +31,7 @@ class TreeCursor<K, V> implements Iterator<Map.Entry<K, V>> {
 
   public void remove() {
     if (last == null) throw new IllegalStateException();
-    if (changes != tree.changes) throw new ConcurrentModificationException();
+    if (changes != tree.changes && !tree.shared) throw new ConcurrentModificationException();
     tree.remove(last.key);
     changes = tree.changes;
     last = null;

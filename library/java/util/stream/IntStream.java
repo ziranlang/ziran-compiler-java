@@ -6,6 +6,7 @@ import java.util.IntSummaryStatistics;
 import java.util.Iterator;
 import java.util.OptionalDouble;
 import java.util.OptionalInt;
+import java.util.PrimitiveIterator;
 import java.util.function.BiConsumer;
 import java.util.function.IntBinaryOperator;
 import java.util.function.IntConsumer;
@@ -19,9 +20,13 @@ import java.util.function.ObjIntConsumer;
 import java.util.function.Supplier;
 
 /** A chain of steps over numbers of the type int. */
-public class IntStream implements AutoCloseable {
+public class IntStream implements BaseStream<Integer, IntStream> {
   private final Iterator<Integer> source;
   private boolean linked;
+  /** How many values the source has, or -1 if it does not know. */
+  long size = -1;
+  /** Whether each value of the source is larger than the one before. */
+  boolean rises;
   private Runnable closing;
 
   IntStream(Iterator<Integer> source, Runnable closing) {
@@ -85,7 +90,7 @@ public class IntStream implements AutoCloseable {
   }
 
   public static IntStream of(int... values) {
-    return new IntStream(new Ahead<Integer>() {
+    IntStream all = new IntStream(new Ahead<Integer>() {
       private int at;
 
       boolean advance() {
@@ -94,6 +99,8 @@ public class IntStream implements AutoCloseable {
         return true;
       }
     }, null);
+    all.size = values.length;
+    return all;
   }
 
   public static IntStream iterate(int seed, IntUnaryOperator next) {
@@ -140,7 +147,7 @@ public class IntStream implements AutoCloseable {
   }
 
   public static IntStream range(int from, int to) {
-    return new IntStream(new Ahead<Integer>() {
+    IntStream all = new IntStream(new Ahead<Integer>() {
       private int at = from;
 
       boolean advance() {
@@ -149,6 +156,9 @@ public class IntStream implements AutoCloseable {
         return true;
       }
     }, null);
+    all.size = Math.max(0, to - from);
+    all.rises = true;
+    return all;
   }
 
   public static IntStream rangeClosed(int from, int to) {
@@ -433,8 +443,8 @@ public class IntStream implements AutoCloseable {
     return findFirst();
   }
 
-  public Iterator<Integer> iterator() {
-    return take();
+  public PrimitiveIterator.OfInt iterator() {
+    return new IntCursor(take());
   }
 
   public boolean isParallel() {

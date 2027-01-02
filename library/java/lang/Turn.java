@@ -44,6 +44,8 @@ public final class Turn {
   private Object[] monitors = new Object[4];
   private int entered, waiting;
   private Object released;
+  private boolean permit;
+  private Object blocker;
 
   Turn(Thread thread, String name, boolean daemon) {
     this.thread = thread;
@@ -190,6 +192,32 @@ public final class Turn {
       await(() -> ended || self.interrupted, milliseconds == 0 ? 0 : after(milliseconds));
     }
     checkInterrupted(null);
+  }
+
+  // ---- Permits ----
+
+  /** Waits for the permit of this thread until the time UNTIL, or for ever if it is 0. */
+  public static void park(Object blocker, double until) {
+    Turn self = current;
+    if (!self.permit && !self.interrupted) {
+      self.blocker = blocker;
+      await(() -> self.permit || self.interrupted, until);
+      self.blocker = null;
+    }
+    self.permit = false;
+  }
+
+  public static void unpark(Thread thread) {
+    thread.$turn.permit = true;
+  }
+
+  /** What THREAD said that it waits for. */
+  public static Object blocker(Thread thread) {
+    return thread.$turn.blocker;
+  }
+
+  public static void blocks(Object blocker) {
+    current.blocker = blocker;
   }
 
   // ---- Monitors ----

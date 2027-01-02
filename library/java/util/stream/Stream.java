@@ -1,6 +1,7 @@
 package java.util.stream;
 
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.Collections;
 import java.util.Comparator;
 import java.util.HashSet;
@@ -24,9 +25,13 @@ import java.util.function.ToLongFunction;
 import java.util.function.UnaryOperator;
 
 /** A chain of steps over values. Each value passes all steps before the next one starts. */
-public class Stream<T> implements AutoCloseable {
+public class Stream<T> implements BaseStream<T, Stream<T>> {
   private final Iterator<T> source;
   private boolean linked;
+  /** How many values the source has, or -1 if it does not know. */
+  long size = -1;
+  /** The collection whose values this has, or null. */
+  Collection<T> origin;
   private Runnable closing;
 
   Stream(Iterator<T> source, Runnable closing) {
@@ -43,7 +48,9 @@ public class Stream<T> implements AutoCloseable {
 
   /** The stream of a collection, which the compiler calls for `stream()`. */
   public static <T> Stream<T> over(Iterable<T> values) {
-    return new Stream<T>(values.iterator(), null);
+    Stream<T> all = new Stream<T>(values.iterator(), null);
+    if (values instanceof Collection) all.origin = (Collection<T>) values;
+    return all;
   }
 
   public static <T> Stream<T> empty() {
@@ -55,7 +62,7 @@ public class Stream<T> implements AutoCloseable {
   }
 
   public static <T> Stream<T> of(T... values) {
-    return new Stream<T>(new Ahead<T>() {
+    Stream<T> all = new Stream<T>(new Ahead<T>() {
       private int at;
 
       boolean advance() {
@@ -64,6 +71,8 @@ public class Stream<T> implements AutoCloseable {
         return true;
       }
     }, null);
+    all.size = values.length;
+    return all;
   }
 
   public static <T> Stream<T> ofNullable(T value) {

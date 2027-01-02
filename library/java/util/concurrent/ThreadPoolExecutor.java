@@ -285,6 +285,10 @@ public class ThreadPoolExecutor extends AbstractExecutorService {
     return queue;
   }
 
+  public void purge() {
+    queue.removeIf(work -> work instanceof Future<?> && ((Future<?>) work).isCancelled());
+  }
+
   public boolean remove(Runnable work) {
     boolean removed = queue.remove(work);
     finish();

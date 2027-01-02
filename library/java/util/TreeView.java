@@ -116,8 +116,7 @@ class TreeView<K, V> extends AbstractTree<K, V> {
     if (first != 0 && last != 0 && tree.compare(smallest, largest) > 0) {
       throw new IllegalArgumentException("fromKey > toKey");
     }
-    return new TreeView<K, V>(
-        tree,
+    return tree.view(
         down,
         first == 0 ? lowBound : first,
         first == 0 ? low : smallest,
@@ -126,6 +125,6 @@ class TreeView<K, V> extends AbstractTree<K, V> {
   }
 
   public NavigableMap<K, V> descendingMap() {
-    return new TreeView<K, V>(tree, !down, lowBound, low, highBound, high);
+    return tree.view(!down, lowBound, low, highBound, high);
   }
 }

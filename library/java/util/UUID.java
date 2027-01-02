@@ -1,5 +1,7 @@
 package java.util;
 
+import java.security.MessageDigest;
+
 /** A number of 128 bits in the text form 8-4-4-4-12, kept as four integers. */
 public final class UUID implements Comparable<UUID> {
   private final int a;
@@ -12,6 +14,48 @@ public final class UUID implements Comparable<UUID> {
     this.b = b;
     this.c = c;
     this.d = d;
+  }
+
+  public UUID(long most, long least) {
+    this((int) (most >>> 32), (int) most, (int) (least >>> 32), (int) least);
+  }
+
+  /** The number that NAME always gives. */
+  public static UUID nameUUIDFromBytes(byte[] name) {
+    byte[] sum = MessageDigest.$sum("MD5", name);
+    return new UUID(
+        whole(sum, 0), (whole(sum, 4) & 0xffff0fff) | 0x3000, (whole(sum, 8) & 0x3fffffff) | 0x80000000, whole(sum, 12));
+  }
+
+  private static int whole(byte[] bytes, int at) {
+    return bytes[at] << 24 | (bytes[at + 1] & 255) << 16 | (bytes[at + 2] & 255) << 8 | bytes[at + 3] & 255;
+  }
+
+  public long getMostSignificantBits() {
+    return (long) a << 32 | b & 0xffffffffL;
+  }
+
+  public long getLeastSignificantBits() {
+    return (long) c << 32 | d & 0xffffffffL;
+  }
+
+  private void needTime() {
+    if (version() != 1) throw new UnsupportedOperationException("Not a time-based UUID");
+  }
+
+  public long timestamp() {
+    needTime();
+    return (b & 0xfffL) << 48 | (b >>> 16 & 0xffffL) << 32 | a & 0xffffffffL;
+  }
+
+  public int clockSequence() {
+    needTime();
+    return c >>> 16 & 0x3fff;
+  }
+
+  public long node() {
+    needTime();
+    return (c & 0xffffL) << 32 | d & 0xffffffffL;
   }
 
   private static int bits() {

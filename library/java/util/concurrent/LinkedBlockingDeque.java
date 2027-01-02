@@ -3,9 +3,11 @@ package java.util.concurrent;
 import java.lang.Turn;
 import java.util.ArrayDeque;
 import java.util.Collection;
+import java.util.SplitSource;
+import java.util.Spliterator;
 
 /** A deque with room for a number of values. */
-public class LinkedBlockingDeque<E> extends ArrayDeque<E> implements BlockingDeque<E> {
+public class LinkedBlockingDeque<E> extends ArrayDeque<E> implements BlockingDeque<E>, SplitSource {
   private final int capacity;
 
   public LinkedBlockingDeque() {
@@ -149,5 +151,9 @@ public class LinkedBlockingDeque<E> extends ArrayDeque<E> implements BlockingDeq
   @Override
   public int remainingCapacity() {
     return capacity - size();
+  }
+
+  public int $traits() {
+    return Spliterator.ORDERED | Spliterator.NONNULL | Spliterator.CONCURRENT;
   }
 }

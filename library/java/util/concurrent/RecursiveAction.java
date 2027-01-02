@@ -8,8 +8,16 @@ public abstract class RecursiveAction extends ForkJoinTask<Void> {
   protected abstract void compute();
 
   @Override
-  Void $compute() {
-    compute();
+  public final Void getRawResult() {
     return null;
+  }
+
+  @Override
+  protected final void setRawResult(Void value) {}
+
+  @Override
+  protected final boolean exec() {
+    compute();
+    return true;
   }
 }

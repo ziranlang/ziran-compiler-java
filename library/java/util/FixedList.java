@@ -4,7 +4,7 @@ import java.util.Comparator;
 import java.util.function.UnaryOperator;
 
 /** A list that nobody can change through it. */
-class FixedList<E> extends FixedCollection<E> implements List<E> {
+class FixedList<E> extends FixedCollection<E> implements List<E>, RandomAccess {
   final List<E> list;
 
   FixedList(List<E> list) {

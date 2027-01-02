@@ -226,7 +226,11 @@ static const char *wrapper_constant(Java *j) {
       next(j);
       next(j);
       j->boxes |= !strcmp(class, "Boolean");
-      write_word(j, constants[i][2]);
+      const char *value = constants[i][2];
+      size_t digits = strlen(value) - 1;
+      /* A library class may compare with it in a program that never sees the number. */
+      int whole = value[digits] == 'n' && !big_longs(j);
+      write_word(j, whole ? piece(j, value, digits) : value);
       return constants[i][3];
     }
   }

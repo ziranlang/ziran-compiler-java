@@ -270,4 +270,102 @@ public class Collections {
   public static <K, V> NavigableMap<K, V> emptyNavigableMap() {
     return new EmptyTree<K, V>();
   }
+
+  public static <T> SequencedCollection<T> unmodifiableSequencedCollection(SequencedCollection<T> values) {
+    return new FixedSequence<T>(values);
+  }
+
+  public static <T> SequencedSet<T> unmodifiableSequencedSet(SequencedSet<T> set) {
+    return new FixedSequencedSet<T>(set);
+  }
+
+  public static <T> SortedSet<T> unmodifiableSortedSet(SortedSet<T> set) {
+    return new FixedSortedSet<T>(set);
+  }
+
+  public static <T> NavigableSet<T> unmodifiableNavigableSet(NavigableSet<T> set) {
+    return new FixedNavigableSet<T>(set);
+  }
+
+  public static <K, V> SequencedMap<K, V> unmodifiableSequencedMap(SequencedMap<K, V> map) {
+    return new FixedSequencedMap<K, V>(map);
+  }
+
+  public static <K, V> SortedMap<K, V> unmodifiableSortedMap(SortedMap<K, V> map) {
+    return new FixedSortedMap<K, V>(map);
+  }
+
+  public static <K, V> NavigableMap<K, V> unmodifiableNavigableMap(NavigableMap<K, V> map) {
+    return new FixedNavigableMap<K, V>(map);
+  }
+
+  public static <T> Collection<T> synchronizedCollection(Collection<T> values) {
+    return values;
+  }
+
+  public static <T> SortedSet<T> synchronizedSortedSet(SortedSet<T> set) {
+    return set;
+  }
+
+  public static <T> NavigableSet<T> synchronizedNavigableSet(NavigableSet<T> set) {
+    return set;
+  }
+
+  public static <K, V> SortedMap<K, V> synchronizedSortedMap(SortedMap<K, V> map) {
+    return map;
+  }
+
+  public static <K, V> NavigableMap<K, V> synchronizedNavigableMap(NavigableMap<K, V> map) {
+    return map;
+  }
+
+  public static <T> Collection<T> checkedCollection(Collection<T> values, Class<T> type) {
+    return new CheckedCollection<T>(values, type);
+  }
+
+  public static <T> Queue<T> checkedQueue(Queue<T> queue, Class<T> type) {
+    return new CheckedQueue<T>(queue, type);
+  }
+
+  public static <T> List<T> checkedList(List<T> list, Class<T> type) {
+    return new CheckedList<T>(list, type);
+  }
+
+  public static <T> Set<T> checkedSet(Set<T> set, Class<T> type) {
+    return new CheckedSet<T>(set, type);
+  }
+
+  public static <T> SortedSet<T> checkedSortedSet(SortedSet<T> set, Class<T> type) {
+    return new CheckedSortedSet<T>(set, type);
+  }
+
+  public static <T> NavigableSet<T> checkedNavigableSet(NavigableSet<T> set, Class<T> type) {
+    return new CheckedNavigableSet<T>(set, type);
+  }
+
+  public static <K, V> Map<K, V> checkedMap(Map<K, V> map, Class<K> keyType, Class<V> valueType) {
+    return new CheckedMap<K, V>(map, keyType, valueType);
+  }
+
+  public static <K, V> SortedMap<K, V> checkedSortedMap(
+      SortedMap<K, V> map, Class<K> keyType, Class<V> valueType) {
+    return new CheckedSortedMap<K, V>(map, keyType, valueType);
+  }
+
+  public static <K, V> NavigableMap<K, V> checkedNavigableMap(
+      NavigableMap<K, V> map, Class<K> keyType, Class<V> valueType) {
+    return new CheckedNavigableMap<K, V>(map, keyType, valueType);
+  }
+
+  public static <T> Queue<T> asLifoQueue(Deque<T> values) {
+    return new LastFirstQueue<T>(values);
+  }
+
+  public static <T> Set<T> newSetFromMap(Map<T, Boolean> map) {
+    return new MapSet<T>(map);
+  }
+
+  public static <T> SequencedSet<T> newSequencedSetFromMap(SequencedMap<T, Boolean> map) {
+    return new SequencedMapSet<T>(map);
+  }
 }

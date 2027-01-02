@@ -1,7 +1,9 @@
 package java.util;
 
+import java.util.random.RandomGenerator;
+
 /** The generator of the JDK: 48 bits of state, here in two halves of 24 bits. */
-public class Random {
+public class Random implements RandomGenerator {
   private int high;
   private int low;
   private double kept;

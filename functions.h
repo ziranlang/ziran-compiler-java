@@ -254,6 +254,11 @@ static Name *fn_descriptor(Java *j, const char *target, const JavaFn *fn) {
   return m;
 }
 
+/* A lambda that can tell its interface, for programs that ask. */
+static const char known_function_support[] =
+    "class $KnownFn extends $JavaFn{kind:string;constructor(f:any,kind:string){"
+    "super(f);this.kind=kind;}} ";
+
 static const char function_support[] =
     "class $JavaFn{ hyperlinkUpdate(e:any){this.call(e);}  "
     "undoableEditHappened(e:any){this.call(e);} "

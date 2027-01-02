@@ -111,10 +111,10 @@ static const char class_support[] =
     "  getSuperclass(): any { "
     "    if (this.isInterface() || this.isPrimitive() || this.name === "
     "'java.lang.Object') return null; "
-    "    if (this.component) return $findClass('java.lang.Object'); "
+    "    if (this.component) return $knownClass('java.lang.Object'); "
     "    if (this.parent === null) throw new Error('Missing superclass of ' + "
     "this.name); "
-    "    return $findClass(this.parent); "
+    "    return $knownClass(this.parent); "
     "  } "
     "  equals(other: unknown): boolean { return other === this; } "
     "  hashCode(): number { let h = 7; for (let i = 0; i < this.name.length; i++) "
@@ -158,6 +158,23 @@ static const char class_registry[] =
     "export function $namedClass(name: string): $JavaClass { "
     "  return $class(name, null, '', -1, (value: any) => $getClass(value).name === "
     "name, ''); "
+    "} "
+    /* The class of a value of a basic type, also in a program that does not name it. */
+    "function $basicClass(name: string): $JavaClass { "
+    "  const full = 'java.lang.' + name, known = $javaTypes.get(full); "
+    "  if (known && known.parents) return known; "
+    "  const made = known || $class(full, null, '', 17, (value: any) => "
+    "$getClass(value).name === full, ''); "
+    "  const number = !['String', 'Boolean', 'Character'].includes(name); "
+    "  made.parent = number ? 'java.lang.Number' : 'java.lang.Object'; "
+    "  made.parents = ['java.lang.Object', 'java.lang.Comparable', "
+    "'java.io.Serializable']; "
+    "  if (number) { made.parents.push('java.lang.Number'); "
+    "const base = $knownClass('java.lang.Number'); "
+    "if (!base.parents) { base.parent = 'java.lang.Object'; base.parents = "
+    "['java.lang.Object', 'java.io.Serializable']; } } "
+    "  if (name === 'String') made.parents.push('java.lang.CharSequence'); "
+    "  return made; "
     "} "
     /* The class of a NAME that a library knows, which may be an array or a number. */
     "export function $knownClass(name: string): $JavaClass { "
@@ -205,12 +222,12 @@ static const char class_registry[] =
     "} "
     "export function $getClass(v: any): $JavaClass { "
     "  if (v == null) throw new Error('NullPointerException'); "
-    "  if (typeof v === 'string') return $findClass('java.lang.String'); "
-    "  if (typeof v === 'boolean') return $findClass('java.lang.Boolean'); "
-    "  if (typeof v === 'bigint') return $findClass('java.lang.Long'); "
-    "  if (typeof v === 'number') return $findClass(Number.isInteger(v) ? "
-    "'java.lang.Integer' : 'java.lang.Double'); "
-    "  if (v.$box) return $findClass('java.lang.' + v.$box); "
+    "  if (typeof v === 'string') return $basicClass('String'); "
+    "  if (typeof v === 'boolean') return $basicClass('Boolean'); "
+    "  if (typeof v === 'bigint') return $basicClass('Long'); "
+    "  if (typeof v === 'number') return $basicClass(Number.isInteger(v) ? "
+    "'Integer' : 'Double'); "
+    "  if (v.$box) return $basicClass(v.$box); "
     "  return v.$javaClass || $javaArrays.get(v) || $markedClass(v); "
     "} "
     "export function $isArray(v: any, type: $JavaClass): boolean { "
@@ -1048,7 +1065,8 @@ static void inspect_selectors(Java *j) {
     if (selector && token_is(&scan, "loadClass")) {
       inspect_class_load(j, scan);
     }
-    if (selector && (token_is(&scan, "gc") || token_is(&scan, "runFinalization"))) {
+    if (selector && (token_is(&scan, "gc") || token_is(&scan, "runFinalization")) &&
+        strstr(text, "finalize")) {
       j->finalization = 1;
     }
     selector = token_is(&scan, ".");

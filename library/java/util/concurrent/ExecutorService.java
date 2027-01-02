@@ -3,6 +3,7 @@ package java.util.concurrent;
 import java.util.Collection;
 import java.util.List;
 import java.util.concurrent.ExecutionException;
+import java.util.concurrent.TimeoutException;
 
 /** Runs work on threads of its own. */
 public interface ExecutorService extends Executor, AutoCloseable {
@@ -28,6 +29,9 @@ public interface ExecutorService extends Executor, AutoCloseable {
       throws InterruptedException;
 
   <T> T invokeAny(Collection<? extends Callable<T>> works) throws InterruptedException, ExecutionException;
+
+  <T> T invokeAny(Collection<? extends Callable<T>> works, long time, TimeUnit unit)
+      throws InterruptedException, ExecutionException, TimeoutException;
 
   @Override
   default void close() {

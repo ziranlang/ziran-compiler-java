@@ -5,6 +5,7 @@ import java.util.DoubleSummaryStatistics;
 import java.util.HashSet;
 import java.util.Iterator;
 import java.util.OptionalDouble;
+import java.util.PrimitiveIterator;
 import java.util.function.BiConsumer;
 import java.util.function.DoubleBinaryOperator;
 import java.util.function.DoubleConsumer;
@@ -18,9 +19,11 @@ import java.util.function.ObjDoubleConsumer;
 import java.util.function.Supplier;
 
 /** A chain of steps over numbers of the type double. */
-public class DoubleStream implements AutoCloseable {
+public class DoubleStream implements BaseStream<Double, DoubleStream> {
   private final Iterator<Double> source;
   private boolean linked;
+  /** How many values the source has, or -1 if it does not know. */
+  long size = -1;
   private Runnable closing;
 
   DoubleStream(Iterator<Double> source, Runnable closing) {
@@ -84,7 +87,7 @@ public class DoubleStream implements AutoCloseable {
   }
 
   public static DoubleStream of(double... values) {
-    return new DoubleStream(new Ahead<Double>() {
+    DoubleStream all = new DoubleStream(new Ahead<Double>() {
       private int at;
 
       boolean advance() {
@@ -93,6 +96,8 @@ public class DoubleStream implements AutoCloseable {
         return true;
       }
     }, null);
+    all.size = values.length;
+    return all;
   }
 
   public static DoubleStream iterate(double seed, DoubleUnaryOperator next) {
@@ -408,8 +413,8 @@ public class DoubleStream implements AutoCloseable {
     return findFirst();
   }
 
-  public Iterator<Double> iterator() {
-    return take();
+  public PrimitiveIterator.OfDouble iterator() {
+    return new DoubleCursor(take());
   }
 
   public boolean isParallel() {

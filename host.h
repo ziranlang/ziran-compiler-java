@@ -46,8 +46,8 @@ static void language_import(Java *j, const char *name, const char *alias) {
                file ? file->leader->file : path, 1);
 }
 
-/* The name of the function java_NAME of host.c, files.c or console.c, or of one above.
- */
+/* The name of the function java_NAME of host.c, files.c, console.c or natives.ts, or of
+ * one above. */
 static const char *native_call(Java *j, const char *name) {
   if (!strncmp(name, "integer", 7)) {
     j->integers = j->longs = 1;
@@ -76,6 +76,9 @@ static void emit_host(Java *j) {
   if (j->system & 2) {
     language_import(j, "java/lang/SystemValues", "$System");
   }
+  if (j->system & 4) {
+    language_import(j, "java/lang/ref/Reference", "$Reference");
+  }
   if (j->big_numbers) {
     language_import(j, "java/math/BigInteger", "$BigInteger");
     language_import(j, "java/math/BigDecimal", "$BigDecimal");
@@ -92,15 +95,18 @@ static void emit_host(Java *j) {
          "");
   }
   for (Name *native = j->natives; native; native = native->next) {
-    wrap(j, 0,
-         format(j,
-                "import { java_%s as $native_%s } from "
-                "\"%s/src/compiler/frontends/java/%s.c\"; ",
-                native->name, native->name, j->frontend->compiler_root,
-                !strncmp(native->name, "file", 4)  ? "files"
-                : !strncmp(native->name, "zip", 3) ? "zip"
-                : !strcmp(native->name, "print")   ? "console"
-                                                   : "host"),
-         "");
+    wrap(
+        j, 0,
+        format(j,
+               "import { java_%s as $native_%s } from "
+               "\"%s/src/compiler/frontends/java/%s\"; ",
+               native->name, native->name, j->frontend->compiler_root,
+               !strncmp(native->name, "file", 4)  ? "files.c"
+               : !strncmp(native->name, "zip", 3) ? "zip.c"
+               : !strcmp(native->name, "print")   ? "console.c"
+               : !strncmp(native->name, "weak", 4) || !strncmp(native->name, "field", 5)
+                   ? "natives.ts"
+                   : "host.c"),
+        "");
   }
 }

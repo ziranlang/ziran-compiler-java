@@ -69,9 +69,3 @@ static void finalization_roots(Java *j) {
   write_word(j, "]; }");
   wrap(j, 0, finalization_support, "");
 }
-
-static const char weak_references[] =
-    "class WeakReference<T extends object> { "
-    "  ref: WeakRef<T>; constructor(item: T) { this.ref = new WeakRef(item); } "
-    "  get(): T | null { return this.ref.deref() ?? null; } "
-    "} ";

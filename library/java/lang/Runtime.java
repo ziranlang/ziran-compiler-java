@@ -1,5 +1,6 @@
 package java.lang;
 
+import java.lang.ref.Reference;
 import java.util.ArrayList;
 
 /** The machine that runs the program. Its threads take turns, so they have one processor. */
@@ -33,7 +34,11 @@ public class Runtime {
     return Math.max(totalMemory(), 4294967296L);
   }
 
-  public void gc() {}
+  public void gc() {
+    Reference.$collect();
+  }
+
+  public void runFinalization() {}
 
   public void exit(int status) {
     System.exit(status);
