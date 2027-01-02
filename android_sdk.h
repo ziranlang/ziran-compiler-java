@@ -377,9 +377,14 @@ static const char *sdk_expression(Java *j) {
     constant = sdk_field(j, owner, field);
     const char *enumerator = sdk_enum_member(j, owner, field);
     const char *kind = owner;
-    if (!enumerator && !import && !strncmp(owner, "Character.", 10)) {
-      kind = format(j, "java.lang.%s", owner);
-      enumerator = sdk_enum_member(j, kind, field);
+    /* A nested type can start with an implicitly imported java.lang class. */
+    if (!enumerator && !import && *first >= 'A' && *first <= 'Z' &&
+        strchr(owner, '.') && !lookup(j->units, first)) {
+      const char *nested = format(j, "java.lang.%s", owner);
+      if (sdk_public_type(j, nested)) {
+        kind = nested;
+        enumerator = sdk_enum_member(j, kind, field);
+      }
     }
     if (!enumerator) {
       Name *object = sdk_descriptor(j, format(j, "%s.%s", kind, field));

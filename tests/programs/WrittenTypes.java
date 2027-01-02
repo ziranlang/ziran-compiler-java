@@ -12,6 +12,8 @@ class WrittenTypes {
         }
     }
     public static void main(String[] a) {
+        System.out.println(System.Logger.Level.DEBUG.name());
+        System.out.println(java.lang.Thread.State.NEW.name());
         Object o = new int[1], f = len, x = "x";
         java.lang.String s = "abc";
         java.lang.StringBuilder b = new java.lang.StringBuilder(s);
