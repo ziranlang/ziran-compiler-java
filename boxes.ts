@@ -27,7 +27,14 @@ export function $builderDecimal(n: number): string {
 export function $floatText(x: number): string {
   if (Number.isInteger(x) && x !== 0 && Math.abs(x) < 1e7) return x + ".0";
   if (!Number.isFinite(x) || x === 0) return $builderDecimal(x);
-  for (let p = 2; p < 9; p++) {
+  let from = 2;
+  // A float with all its bits that has a text of six digits or less is nearest to it.
+  if (Math.abs(x) >= 1.1754944e-38) {
+    const short = Number(x.toExponential(5));
+    if ($javaF32(short) === x) return $builderDecimal(short);
+    from = 7;
+  }
+  for (let p = from; p < 9; p++) {
     const e = x.toExponential(p - 1);
     const v = Number(e);
     if ($javaF32(v) !== x) continue;
