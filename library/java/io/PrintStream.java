@@ -2,6 +2,7 @@ package java.io;
 
 import java.nio.charset.Charset;
 import java.nio.charset.StandardCharsets;
+import java.util.FormatText;
 import java.util.Locale;
 
 public class PrintStream extends FilterOutputStream implements Appendable, Closeable {
@@ -265,13 +266,13 @@ public class PrintStream extends FilterOutputStream implements Appendable, Close
   }
 
   public PrintStream printf(Locale locale, String format, Object... values) {
-    return format(format, values);
+    return format(locale, format, values);
   }
 
   public PrintStream format(String format, Object... values) {
     try {
       open();
-      send(String.format(format, values));
+      send(FormatText.$text(format, values));
     } catch (IOException error) {
       trouble = true;
     }
@@ -279,7 +280,13 @@ public class PrintStream extends FilterOutputStream implements Appendable, Close
   }
 
   public PrintStream format(Locale locale, String format, Object... values) {
-    return format(format, values);
+    try {
+      open();
+      send(FormatText.$text(locale, format, values));
+    } catch (IOException error) {
+      trouble = true;
+    }
+    return this;
   }
 
   public PrintStream append(CharSequence text) {

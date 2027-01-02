@@ -1,57 +1,5 @@
 /* ---- Exceptions of the program and catch clauses ---- */
 
-static const char own_error_support[] =
-    "class $OwnError extends $JavaThrowable { baseName:string='RuntimeException'; "
-    "constructor(...a:any[]){const c=a.length===1&&a[0]!==null&&typeof a[0]==='object'"
-    "?a[0]:a.length>1?a[1]:null;"
-    "super('',a.length===1&&c!==null?$errorText(c):a.length?a[0]:null,c,false);} } ";
-
-/* The errors of the engine, of libraries and of Java each have their own form. */
-static const char error_text_support[] =
-    "function $errorName(e:any):string{"
-    "if(typeof e.typeName!=='string'&&typeof e.message==='string'&&"
-    "e.message.startsWith('stack overflow'))return 'StackOverflowError';"
-    "let n:string=typeof e.typeName==='string'?e.typeName:"
-    "typeof e.name==='string'&&e.name!=='Error'?e.name:e.message;"
-    /* A helper writes 'NumberFormatException: the message'. */
-    "const at=n.indexOf('Exception: ');if(at>0&&n.indexOf(' ')===at+10)"
-    "n=n.substring(0,at+9);"
-    "if(n==='Array index out of bounds')return 'ArrayIndexOutOfBoundsException';"
-    "if(n==='TypeError')return 'NullPointerException';"
-    "return n.substring(n.lastIndexOf('.')+1);} "
-    "function $thrown(v:any):boolean{return v instanceof Error||"
-    "typeof v.name==='string'&&'message' in v&&"
-    "(v.name.endsWith('Exception')||v.name.endsWith('Error'));} "
-    "function $errorMessage(e:any):any{"
-    "if(typeof e.getMessage==='function')return e.getMessage();"
-    "const n=$errorName(e);if(n==='ArithmeticException'&&e.message===n)return '/ by "
-    "zero';"
-    "const m=e.message;if(m===undefined||m===null||m===n||n==='StackOverflowError')"
-    "return null;"
-    "return m.startsWith(n+': ')?m.substring(n.length+2):m;} "
-    "function $errorClass(e:any):string{"
-    "if(typeof e.typeName==='string')return e.typeName;const n=$errorName(e);"
-    "return (n==='GdxRuntimeException'||n==='SerializationException'?"
-    "'com.badlogic.gdx.utils.':n==='ReflectionException'?"
-    "'com.badlogic.gdx.utils.reflect.':n==='IOException'?'java.io.':"
-    "n.includes('Format')&&n!=='NumberFormatException'?'java.util.':'java.lang.')+n;} "
-    "function $errorCause(e:any):any{return typeof "
-    "e.getCause==='function'?e.getCause():"
-    "e.cause===undefined?null:e.cause;} "
-    "function $errorText(e:any):string{if(e===null)return 'null';"
-    "if(typeof e.typeName==='string')return e.toString();"
-    "const full=$errorClass(e),m=$errorMessage(e);"
-    "return m===null?full:full+': '+m;} ";
-
-/* An error of the engine or of a helper becomes an object of Java when Java code
- * catches it, always the same one. */
-static const char caught_support[] =
-    "const $caught=(e:any):any=>{if(!(e instanceof Error)||"
-    "typeof (e as any).typeName==='string'||typeof (e as any).getMessage==='function')"
-    "return e;const old=e as any;if(!old.$java){const "
-    "made=new $JavaThrowable($errorClass(e),$errorMessage(e),$errorCause(e));"
-    "made.stack=e.stack;old.$java=made;}return old.$java;}; ";
-
 /* The JDK exception that KIND names, or nothing. */
 static const char *throwable_named(Java *j, const char *kind) {
   const Name *import = lookup(j->declared_types, kind);
@@ -102,8 +50,7 @@ static int helper_error(Java *j, const Name *import, const char *name) {
                                                       : name;
   return !strcmp(name, "java") || !strcmp(name, "javax") ||
          rs_packer_exception(j, name) || rs_packer_exception(j, type) ||
-         naming_exception(type) || diagnostic_arities(type) || sql_error_type(type) ||
-         util_error_arity(type) >= 0;
+         naming_exception(type) || diagnostic_arities(type) || sql_error_type(type);
 }
 
 /* A single clause for an exception of a helper needs no choice. */
@@ -152,7 +99,6 @@ static const char *caught_test(Java *j, const char *error, const char *name) {
 
 static void catch_clauses(Java *j) {
   const char *error = format(j, "$error%u", ++j->serial);
-  j->throwables = j->error_text = j->catches = 1;
   write_word(j, format(j, "catch (%s: any) { %s = $caught(%s);", error, error, error));
   do {
     const char *test = "", *name;
@@ -187,24 +133,6 @@ static void catch_clauses(Java *j) {
     block(j);
   }
 }
-
-/* What java.lang.Throwable keeps beside the message, for errors of every form. */
-static const char suppressed_support[] =
-    "const $errorMore=(e:any):any[]=>{if(e.suppressedErrors===undefined)"
-    "e.suppressedErrors=[];return e.suppressedErrors;}; "
-    "const $errorSuppress=(e:any,x:any):void=>{"
-    "if(x===null)throw new Error('NullPointerException');"
-    "if(e===x)throw new Error('IllegalArgumentException');$errorMore(e).push(x);}; ";
-
-static const char error_member_support[] =
-    "const $errorSuppressed=(e:any):any=>$errorMore(e).slice(); "
-    "const $errorInit=(e:any,c:any):any=>{"
-    "if(typeof e.initCause==='function')return e.initCause(c);"
-    "if(c===e)throw new Error('IllegalArgumentException');"
-    "if(e.causeInitialized||$errorCause(e)!==null)"
-    "throw new Error('IllegalStateException');"
-    "e.cause=c;e.causeInitialized=true;return e;}; "
-    "const $errorFill=(e:any):any=>e; ";
 
 /* Whether KIND is an exception: one of the JDK, the program or a library. */
 static int error_kind(Java *j, const char *kind) {
@@ -245,8 +173,6 @@ static const char *caught_member(Java *j, size_t start, const char *name) {
       continue;
     }
     next(j);
-    j->error_text = 1;
-    j->error_members |= methods[i].needs == MEMBERS;
     j->shows_frames |= methods[i].needs == FRAMES;
     if (methods[i].arguments && !strcmp(name, "printStackTrace")) {
       /* The stream or the writer prints the text, after the error is known. */

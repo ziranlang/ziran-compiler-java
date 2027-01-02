@@ -124,7 +124,6 @@ static const char *pipeline_call(Java *j) {
     while (j->l.token.start < look.token.start) {
       next(j);
     }
-    j->pipelines = 1;
     expect(j, "(");
     size_t start = j->length;
     const char *type = operation(j, 2);
@@ -151,7 +150,6 @@ static const char *pipeline_call(Java *j) {
     while (j->l.token.start < look.token.start) {
       next(j);
     }
-    j->pipelines = 1;
     write_word(j, "$splitFactory");
     argument_list(j, format(j, "'%s'", op));
     return !strcmp(op, "iterator") ? "$PipeIterator" : "$SplitCursor";
@@ -166,7 +164,6 @@ static const char *pipeline_call(Java *j) {
     while (j->l.token.start < look.token.start) {
       next(j);
     }
-    j->pipelines = 1;
     write_word(j, "$fromSplit");
     pipeline_args(j, k, format(j, "'%s'", k), NULL);
     return format(j, "java.util.stream.%sStream", k);
@@ -188,7 +185,6 @@ static const char *pipeline_call(Java *j) {
     while (j->l.token.start < look.token.start) {
       next(j);
     }
-    j->pipelines = 1;
     const char *k = pipeline_kind(pipe_owners[i]);
     write_word(j, i < 4 ? "$pipeFactory" : "$optionalFactory");
     pipeline_args(j, k, format(j, "'%s','%s'", k, method), NULL);

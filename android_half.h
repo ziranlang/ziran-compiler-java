@@ -15,7 +15,7 @@ static int half_owner(Java *j, const char *owner) {
 }
 
 static const char *half_type(Java *j) {
-  j->half = j->builders = j->math_calls = 1;
+  j->half = j->math_calls = 1;
   j->numeric |= 3;
   return "$Half";
 }

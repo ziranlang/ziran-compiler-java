@@ -1,9 +1,10 @@
 package java.math;
 
+import java.util.FormatDigits;
 import java.util.Random;
 
 /** A whole number of any size. */
-public class BigInteger implements Comparable<BigInteger> {
+public class BigInteger implements Comparable<BigInteger>, FormatDigits {
   public static final BigInteger ZERO = BigInteger.valueOf(0);
   public static final BigInteger ONE = BigInteger.valueOf(1);
   public static final BigInteger TWO = BigInteger.valueOf(2);

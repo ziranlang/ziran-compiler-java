@@ -26,7 +26,7 @@ static const char *sdk_enum_member(Java *j, const char *owner, const char *field
   if (result && !strcmp(owner, "java.time.format.TextStyle") &&
       strcmp(field, "values")) {
     j->calendar |= 38;
-    j->text_format = j->locales = j->builders = 1;
+    j->text_format = j->locales = 1;
   }
   return result;
 }

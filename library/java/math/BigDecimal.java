@@ -1,7 +1,9 @@
 package java.math;
 
+import java.util.FormatDigits;
+
 /** A decimal number of any size: a whole number and how many of its digits are behind the point. */
-public class BigDecimal implements Comparable<BigDecimal> {
+public class BigDecimal implements Comparable<BigDecimal>, FormatDigits {
   public static final BigDecimal ZERO = new BigDecimal(BigInteger.ZERO, 0);
   public static final BigDecimal ONE = new BigDecimal(BigInteger.ONE, 0);
   public static final BigDecimal TWO = new BigDecimal(BigInteger.TWO, 0);

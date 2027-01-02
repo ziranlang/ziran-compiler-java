@@ -99,7 +99,7 @@ static const StyleSpan *style_span(Java *j, const char *owner) {
 static const char *style_type(Java *j, const StyleSpan *span) {
   j->style_spans |= 1u << span->id;
   if (*span->signature == 'F') {
-    j->builders = j->math_calls = 1;
+    j->math_calls = 1;
     j->numeric |= 3;
   }
   return format(j, "$Text%s", span->name);

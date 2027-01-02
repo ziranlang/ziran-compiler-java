@@ -148,84 +148,7 @@ static const char catch_support[] =
     "n=up!==undefined?up:n.endsWith('Error')?'Error':'RuntimeException';}"
     "return true;} ";
 
-/* Use the runtime error stack while preserving Java’s nullable message. */
-static const char throwable_support[] =
-    "type $JavaException = $JavaThrowable; "
-    "type $JavaRuntimeException = $JavaThrowable; "
-    "class $JavaThrowable extends Error { "
-    "  typeName: string; cause: $JavaThrowable | null; "
-    "  suppressedErrors:any[]=[]; causeInitialized:boolean; "
-    "  constructor(name: string, message: string | null, cause: $JavaThrowable | null, "
-    "locked:boolean=true) "
-    "{ "
-    "    super(); this.typeName=name; this.message=message as any; this.cause=cause; "
-    "this.causeInitialized=locked; } "
-    "  initCause(c:any):any{if(this.causeInitialized)throw new "
-    "Error('IllegalStateException');"
-    "    if(c===this)throw new "
-    "Error('IllegalArgumentException');this.cause=c;this.causeInitialized=true;return "
-    "this;} "
-    "  addSuppressed(e:any){if(e===this)throw new Error('IllegalArgumentException');"
-    "    if(e===null)throw new "
-    "Error('NullPointerException');this.suppressedErrors.push(e);} "
-    "  getSuppressed():any[]{return this.suppressedErrors.slice();} "
-    "  getMessage(): string { return this.message; } "
-    "  getLocalizedMessage(): string { return this.getMessage(); } "
-    "  getCause(): $JavaThrowable { return this.cause as $JavaThrowable; } "
-    /* Code in other languages reads the simple name of the class from NAME. */
-    "  get name():string{const t=this.typeName;"
-    "return t.substring(Math.max(t.lastIndexOf('.'),t.lastIndexOf('$'))+1);} "
-    "  toString(): string { const m=this.getLocalizedMessage(); return m===null ? "
-    "this.typeName : this.typeName+': '+m; } "
-    "} "
-    "function $withCause(name: string, cause: any, text: (e: any) => string): "
-    "$JavaThrowable { "
-    " return new $JavaThrowable(name, cause===null ? null : text(cause), cause); "
-    "} ";
-
-static const char detail_error_support[] =
-    "class $DetailError extends $JavaThrowable {"
-    "  detail:any[]; constructor(name:string,...args:any[]){"
-    "    super(name,null,null);this.detail=args;const x=args[0];const y=args[1];"
-    "    const n=args.length;"
-    "    if(name==='java.lang.ClassNotFoundException'){"
-    "      if(n>0)this.message=x;if(n===2)this.cause=y;}"
-    "    else if(name==='java.lang.ExceptionInInitializerError'){"
-    "      if(typeof x==='string')this.message=x;else if(n===1)this.cause=x;}"
-    "    else if(name==='java.lang.reflect.InvocationTargetException'||"
-    "            name==='java.lang.reflect.UndeclaredThrowableException'){"
-    "      this.cause=x;if(n===2)this.message=y;}"
-    "    else if(name==='java.lang.TypeNotPresentException'){"
-    "      this.message='Type '+x+' not present';this.cause=y;}"
-    "    else if(name==='java.lang.AssertionError'){"
-    "      if(n===2){this.message=x;this.cause=y;}"
-    "      else {this.causeInitialized=x instanceof $JavaThrowable;"
-    "        if(this.causeInitialized)this.cause=x;"
-    "        if(n===1)this.message=x===null?'null':x.toString();}}"
-    "    else { this.causeInitialized=false;"
-    "      if(name==='java.lang.EnumConstantNotPresentException'||"
-    "         name==='java.lang.annotation.IncompleteAnnotationException'){"
-    "        if(x===null)throw new Error('NullPointerException');"
-    "        "
-    "this.message=x.getName()+(name==='java.lang.EnumConstantNotPresentException'?'.':'"
-    " missing element ')+y;}"
-    "      else if(typeof x==='number'){"
-    "        this.message=(name==='java.lang.IndexOutOfBoundsException'?'Index':"
-    "          name==='java.lang.StringIndexOutOfBoundsException'?'String "
-    "index':'Array index')+' out of range: '+x;}"
-    "      else if(n===1)this.message=x;}}"
-    "  getException():any{return this.cause;}getTargetException():any{return "
-    "this.cause;}"
-    "  getUndeclaredThrowable():any{return this.cause;}missingType():string{return "
-    "this.detail[0];}"
-    "  enumType():any{return this.detail[0];}annotationType():any{return "
-    "this.detail[0];}"
-    "  constantName():string{return this.detail[1];}elementName():string{return "
-    "this.detail[1];}"
-    "} ";
-
 static void construct_throwable(Java *j, const ThrowableType *type) {
-  j->throwables = 1;
   const char *binary = sdk_type_info(j, type->name)->binary;
   size_t start = j->length;
   expect(j, "(");
@@ -247,7 +170,6 @@ static void construct_throwable(Java *j, const ThrowableType *type) {
         if (!strcmp(first, "char")) {
           wrap(j, start, "String.fromCharCode(", ")");
         } else if (!strcmp(first, "double") || !strcmp(first, "float")) {
-          j->builders = 1;
           wrap(j, start, "$builderDecimal(", ")");
         }
       }
@@ -258,11 +180,9 @@ static void construct_throwable(Java *j, const ThrowableType *type) {
     error(j, "unsupported JDK throwable constructor");
   }
   if (type->signatures & DETAIL) {
-    j->detail_errors = 1;
     wrap(j, start,
          format(j, "new $DetailError('%s'%s", binary, signature == 1 ? "" : ","), ")");
   } else if (signature == 4) {
-    j->error_text = 1;
     wrap(j, start, format(j, "$withCause('%s',", binary), ",$errorText)");
   } else {
     wrap(j, start, format(j, "new $JavaThrowable('%s',", binary),

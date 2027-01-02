@@ -51,7 +51,6 @@ static const char *xml_transform_call(Java *j) {
   while (j->l.token.start < look.token.start) {
     next(j);
   }
-  j->streams |= STREAM_VIEWS | STREAM_OCTETS;
   j->xml_transform = j->xml_dom = 1;
   write_word(j, "new $TransformFactory");
   arguments(j);

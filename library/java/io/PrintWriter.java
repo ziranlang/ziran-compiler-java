@@ -1,6 +1,7 @@
 package java.io;
 
 import java.nio.charset.Charset;
+import java.util.FormatText;
 import java.util.Locale;
 
 public class PrintWriter extends Writer {
@@ -228,13 +229,13 @@ public class PrintWriter extends Writer {
   }
 
   public PrintWriter printf(Locale locale, String format, Object... values) {
-    return format(format, values);
+    return format(locale, format, values);
   }
 
   public PrintWriter format(String format, Object... values) {
     try {
       open();
-      out.write(String.format(format, values));
+      out.write(FormatText.$text(format, values));
       if (autoFlush) out.flush();
     } catch (IOException error) {
       trouble = true;
@@ -243,7 +244,14 @@ public class PrintWriter extends Writer {
   }
 
   public PrintWriter format(Locale locale, String format, Object... values) {
-    return format(format, values);
+    try {
+      open();
+      out.write(FormatText.$text(locale, format, values));
+      if (autoFlush) out.flush();
+    } catch (IOException error) {
+      trouble = true;
+    }
+    return this;
   }
 
   public PrintWriter append(CharSequence text) {

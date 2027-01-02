@@ -53,7 +53,6 @@ static void resource_block(Java *j) {
   } while (take(j, ";") && !token_is(&j->l, ")"));
   expect(j, ")");
   block(j);
-  j->closes = 1;
   for (Name *r = resources; r; r = r->next) {
     /* An error while closing is a part of the one that came before it. */
     write_word(

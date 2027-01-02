@@ -37,7 +37,7 @@ static int prescribed_type(const char *owner) {
 }
 
 static const char *enable_segments(Java *j) {
-  j->segments = j->throwables = 1;
+  j->segments = 1;
   return "$PrescribedSegmentFinder";
 }
 

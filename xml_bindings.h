@@ -124,7 +124,7 @@ static const char *xml_factory_call(Java *j) {
     while (j->l.token.start < look.token.start) {
       next(j);
     }
-    j->xml_sax = j->throwables = 1;
+    j->xml_sax = 1;
     write_word(j, format(j, "%s.%s", xml_sax_type(sax[i]), name));
     arguments(j);
     return sax[i];
@@ -170,7 +170,6 @@ static void xml_prepare(Java *j) {
     wrap(j, 0, xml_metadata_support, "");
   }
   if (j->xml_dom || j->xml_sax) {
-    j->streams |= STREAM_VIEWS | STREAM_OCTETS;
     j->xml_stax_io = j->xml_stax = 1;
   }
 }

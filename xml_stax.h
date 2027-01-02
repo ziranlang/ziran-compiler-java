@@ -88,7 +88,6 @@ static const char *xml_stax_call(Java *j) {
     next(j);
   }
   if (xml_stax_io_type(owner)) {
-    j->streams |= STREAM_VIEWS | STREAM_OCTETS;
     j->xml_stax_io = 1;
   }
   j->xml_stax = 1;

@@ -73,7 +73,6 @@ static const char *java_text_call(Java *j) {
     while (j->l.token.start < look.token.start) {
       next(j);
     }
-    j->java_text = j->builders = j->pipelines = 1;
     write_word(j, "$characterOp");
     int count = argument_list(j, format(j, "'%s'", op));
     if (!strncmp(op, "is", 2)) {
@@ -104,7 +103,6 @@ static const char *java_text_call(Java *j) {
   while (j->l.token.start < look.token.start) {
     next(j);
   }
-  j->java_text = j->builders = j->pipelines = 1;
   expect(j, "(");
   write_word(j, format(j, "$stringFactory('%s'", op));
   const char *first = "";
@@ -131,9 +129,14 @@ static const char *java_text_call(Java *j) {
 static const char *java_text_method(Java *j, size_t start, const char *name,
                                     int sequence) {
   if (!sequence && !strcmp(name, "formatted") && token_is(&j->l, "(")) {
-    wrap(j, start, "$javaFormat(", "");
-    next(j);
-    return format_arguments(j, !token_is(&j->l, ")"));
+    const char *type = declare_qualified(j, "java.util.FormatText", "FormatText");
+    Name *made = type ? find_member(j, type, "$of", 1) : NULL;
+    if (!made) {
+      error(j, "the SDK has no java.util.FormatText");
+    }
+    wrap(j, start, format(j, "%s.$of(", type), ").");
+    typed_call(j, made->type, "$with", NULL);
+    return "String";
   }
   if (!sequence && (!strcmp(name, "matches") || !strcmp(name, "split") ||
                     !strcmp(name, "splitWithDelimiters") ||
@@ -234,7 +237,6 @@ static const char *java_text_method(Java *j, size_t start, const char *name,
     wrap(j, start, format(j, "$text_%s(", name), ")");
     return ops[i].type;
   }
-  j->java_text = j->builders = j->pipelines = 1;
   wrap(j, start, format(j, "$stringOp('%s',", name), "");
   expect(j, "(");
   if (!token_is(&j->l, ")")) {

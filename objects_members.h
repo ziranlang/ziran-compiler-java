@@ -1,21 +1,11 @@
 /* ---- Methods of java.lang.Object and java.lang.System ---- */
 
-/* Strings, numbers and booleans have the order of their classes. */
-static const char compare_support[] =
-    "function $javaCompare(a:any,b:any):number{"
-    "if(a===null||b===null)throw new Error('NullPointerException');"
-    "if(typeof a==='string'){const n=Math.min(a.length,b.length);"
-    "for(let i=0;i<n;i++){const d=a.charCodeAt(i)-b.charCodeAt(i);if(d!==0)return d;}"
-    "return a.length-b.length;}"
-    "if(typeof a==='object')return a.compareTo(b);return a<b?-1:a>b?1:0;} ";
-
 static const char *comparable_member(Java *j, size_t start, const char *kind,
                                      const char *name) {
   if (strcmp(name, "compareTo") || !token_is(&j->l, "(") || !comparable_kind(j, kind)) {
     return NULL;
   }
   next(j);
-  j->comparisons = 1;
   write_word(j, ",");
   size_t at = j->length;
   const char *given = operation(j, 2);
@@ -124,11 +114,6 @@ static int own_object_call(Java *j) {
          !find_member(j, own_kind(j, class), j->l.token.text, 1);
 }
 
-static const char copy_support[] =
-    "function $copyObject(x:any,kind:any):any{if(x['[[java:java.lang.Cloneable]]']!=="
-    "true)throw new Error('CloneNotSupportedException: '+kind(x).getName());return "
-    "Object.assign(Object.create(Object.getPrototypeOf(x)),x);} ";
-
 /* Whether clone() on an object of KIND is the one of java.lang.Object, which a class
  * can call for its own objects. */
 static int copied_object(Java *j, const char *kind) {
@@ -141,7 +126,6 @@ static int copied_object(Java *j, const char *kind) {
 static const char *copy_object(Java *j, size_t start) {
   expect(j, "(");
   expect(j, ")");
-  j->copies = 1;
   class_object(j, "String");
   wrap(j, start, "$copyObject(", ", $getClass)");
   return "Object";
@@ -219,14 +203,6 @@ static void plain_text(Java *j) {
   write_word(j, format(j, "toString(): string { return $plainText(this, '%s'); }",
                        binary_name(j, j->owner)));
 }
-
-static const char system_support[] =
-    "function $arrayCopy(a:any,i:number,b:any,k:number,n:number):void{"
-    "if(a===null||b===null)throw new Error('NullPointerException');"
-    "if(i<0||k<0||n<0||i+n>a.length||k+n>b.length)"
-    "throw new Error('ArrayIndexOutOfBoundsException');"
-    "if(a===b&&i<k)for(let x=n-1;x>=0;x--)b[k+x]=a[i+x];"
-    "else for(let x=0;x<n;x++)b[k+x]=a[i+x];} ";
 
 static const char *system_call(Java *j) {
   static const char *const calls[][3] = {

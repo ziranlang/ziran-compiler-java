@@ -79,7 +79,7 @@ static const char *graphics_type(Java *j, int kind) {
     return "$GraphicsColorMatrix";
   }
   if (kind & GRAPH_FLOAT) {
-    j->builders = j->math_calls = 1;
+    j->math_calls = 1;
     j->numeric |= 3;
     return kind == GRAPH_POINT_F ? "$GraphicsPointF" : "$GraphicsRectF";
   }
@@ -206,7 +206,7 @@ static const char *graphics_static(Java *j, int kind, const char *name, Lexer lo
     }
     if (!strcmp(name, "unflattenFromString")) {
       j->graphics |= GRAPH_PARSE;
-      j->wrappers = j->builders = j->math_calls = 1;
+      j->wrappers = j->math_calls = 1;
       j->numeric |= 3;
     }
     /* The Java return type is Rect even when parsing produces null. */

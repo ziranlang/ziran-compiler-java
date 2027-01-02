@@ -14,13 +14,6 @@ static const char box_support[] =
     "type $Long=$PrimitiveBox|null;type $Short=$PrimitiveBox|null;"
     "type $Byte=$PrimitiveBox|null;type $Character=$PrimitiveBox|null;";
 
-static const char box_imports[] =
-    "$PrimitiveBox,$null,$boxNumber,$boxFloat,$boxDouble,$boxLong,$boxShort,$boxByte,"
-    "$boxCharacter,$unbox,$plain,$unboxLong,$castBox,$boxIs,$asNumber,$boxCompare,$"
-    "boxHash,$"
-    "boxString,"
-    "$wrapper,$compareWhole,$compareLong,$builderDecimal,$floatText";
-
 /* The primitive type of a boxed type, or nothing for any other type. */
 static const char *unboxed_kind(Java *j, const char *kind) {
   for (size_t i = 0; i < sizeof box_names / sizeof *box_names; i++) {

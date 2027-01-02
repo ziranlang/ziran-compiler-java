@@ -4,7 +4,7 @@ static const char *sdk_member(Java *j, const char *owner, Lexer *look);
  * resolver styles with the SDK enum table so reference equality is preserved. */
 static void enable_time_format(Java *j) {
   j->calendar |= 38;
-  j->text_format = j->locales = j->builders = 1;
+  j->text_format = j->locales = 1;
 }
 
 static const char *time_format_call(Java *j) {

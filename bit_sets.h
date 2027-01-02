@@ -12,7 +12,7 @@ static const char *bit_set_call(Java *j) {
   while (j->l.token.start < look.token.start) {
     next(j);
   }
-  j->bits = j->pipelines = 1;
+  j->bits = 1;
   write_word(j, "$bitsFrom");
   arguments(j);
   return "java.util.BitSet";

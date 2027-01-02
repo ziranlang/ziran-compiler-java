@@ -42,7 +42,7 @@ static const char *factory_call(Java *j) {
       arguments(j);
       return "java.util.Map.Entry";
     }
-    j->entry_order = j->builders = j->functions = 1;
+    j->entry_order = 1;
     write_word(j, "$entryOrder");
     argument_list(j, !strcmp(entry, "comparingByKey") ? "true" : "false");
     return "java.util.Comparator";

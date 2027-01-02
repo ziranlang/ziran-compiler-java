@@ -18,7 +18,7 @@ static int span_kind(const char *owner) {
 }
 
 static const char *span_type(Java *j, int kind) {
-  j->spans = j->objects = j->throwables = j->char_sequences = 1;
+  j->spans = j->objects = j->char_sequences = 1;
   return kind == SPAN_MUTABLE     ? "$SpannableString"
          : kind == SPAN_IMMUTABLE ? "$SpannedString"
                                   : "$Selection";

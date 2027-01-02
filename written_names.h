@@ -41,8 +41,7 @@ static const char *written_binding(Java *j, const char *qualified, const char *s
                                    size_t at) {
   if (java_profile() != JAVA_JDK ||
       (strncmp(qualified, "java.util.", 10) && strncmp(qualified, "java.math.", 10)) ||
-      (qualified + 10 != strstr(qualified, simple) && !library_file(j, qualified)) ||
-      util_error_arity(qualified) >= 0) {
+      (qualified + 10 != strstr(qualified, simple) && !library_file(j, qualified))) {
     return NULL;
   }
   qualified = shipped_class(j, qualified);

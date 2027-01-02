@@ -777,7 +777,12 @@ static int accepts(Java *j, Name *method, const char *parameter, const char *kin
                : 2;
   }
   if (!strcmp(kind, "String") || builder_type(j, kind)) {
-    return !strcmp(parameter, "CharSequence") ? 10 : 0;
+    int takes = !strcmp(parameter, "CharSequence") ||
+                !strcmp(parameter, "Serializable") ||
+                (!strncmp(parameter, "Comparable", 10) &&
+                 (!parameter[10] || parameter[10] == '<')) ||
+                (strcmp(kind, "String") && !strcmp(parameter, "Appendable"));
+    return takes ? 10 : 0;
   }
   Name *wanted = class_of(j, parameter), *given = class_of(j, kind);
   if (!wanted || !given) {
@@ -2254,6 +2259,16 @@ static const char *library_base(Java *j, const char *kind) {
   const char *storage = mapped_type(j, kind), *arguments = strchr(storage, '<');
   return format(j, "%s%s", library_value(j, class_of(j, kind)),
                 arguments ? arguments : "");
+}
+
+/* Writes `extends` before the base class KIND. The classes of a bound library put their
+ * methods on each object, and so do all classes that come from them. */
+static void write_extends(Java *j, const char *kind) {
+  Name *class = class_of(j, kind);
+  for (int depth = 0; class && !class->prefix && depth < 60; depth++) {
+    class = class->base ? class_of(j, seen_kind(j, class, class->base)) : NULL;
+  }
+  write_word(j, class && class->prefix ? "extends /*@__BOUND__*/" : "extends");
 }
 
 /* Interfaces that the generated source does not name: the value has the methods. */

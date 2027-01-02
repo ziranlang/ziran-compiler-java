@@ -16,7 +16,7 @@ static int rs_packer(Java *j, const char *name) {
 }
 
 static const char *rs_packer_type(Java *j) {
-  j->rs_packer = j->throwables = 1;
+  j->rs_packer = 1;
   return "$RsPacker";
 }
 

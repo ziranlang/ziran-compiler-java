@@ -60,7 +60,7 @@ static const char *sequence_constructor(Java *j, const char *owner, Lexer look) 
     while (j->l.token.start < look.token.start) {
       next(j);
     }
-    j->priority = j->sequences = j->pipelines = 1;
+    j->priority = j->sequences = 1;
     write_word(j, "new $HeapQueue");
     argument_list(j, format(j, "'%s'", strrchr(owner, '.') + 1));
     return owner;

@@ -480,7 +480,8 @@ static void start_class(Java *j, Name *class) {
   for (LateField *field = j->late_fields; field; field = field->next) {
     if (field->class == class) {
       follow(j, &walk, class, field->start, field->end);
-      write_word(j, format(j, "%s.$late%d();", class->name, field->number));
+      write_word(j,
+                 format(j, "/*@__PART__*/%s.$late%d();", class->name, field->number));
     }
   }
 }

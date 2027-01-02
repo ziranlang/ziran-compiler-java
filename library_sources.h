@@ -51,9 +51,21 @@ static const Name *library_reads_any(Java *j) {
 
 /* Whether NAME is in a package that always comes from library/. */
 static int shipped_package(const char *name) {
-  static const char *const packages[] = {
-      "java.math.",     "java.io.",       "java.nio.",     "java.util.zip.",
-      "java.util.jar.", "java.security.", "java.lang.ref."};
+  static const char *const packages[] = {"java.util.Format",
+                                         "java.util.IllegalFormat",
+                                         "java.util.UnknownFormat",
+                                         "java.util.MissingFormat",
+                                         "java.util.DuplicateFormat",
+                                         "java.util.InvalidPropertiesFormat",
+                                         "java.util.MissingResource",
+                                         "java.util.IllformedLocale",
+                                         "java.math.",
+                                         "java.io.",
+                                         "java.nio.",
+                                         "java.util.zip.",
+                                         "java.util.jar.",
+                                         "java.security.",
+                                         "java.lang.ref."};
   for (size_t i = 0; i < sizeof packages / sizeof *packages; i++) {
     if (!strncmp(name, packages[i], strlen(packages[i]))) {
       return 1;

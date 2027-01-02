@@ -5,7 +5,6 @@ typedef struct {
 } JdkDescriptor;
 
 #include "jdk_descriptors.h"
-#include "locale_methods.h"
 
 static const char *class_object(Java *j, const char *name);
 static const char *ipp_name(Java *j, const char *kind);
@@ -132,23 +131,6 @@ static const char *descriptor_class(Java *j, const char *kind) {
            "c;this.t=t;this.s=s;}getRepresentationClassName():string{return "
            "this.c;}getMediaType():string{return "
            "this.t;}getMediaSubtype():string{return this.s;}";
-  }
-  if (!strcmp(kind, "Locale")) {
-    if (j->locales) {
-      return locale_methods;
-    }
-    return "l:string;c:string;constructor(l:string,c:string){this.l=l;this.c=c;}"
-           "stringHash(s:string):number{let h=0;for(let "
-           "i=0;i<s.length;i++)h=(31*h+s.charCodeAt(i))|0;return h;}"
-           "hashCode():number{return "
-           "(29791*this.stringHash(this.l)+31*this.stringHash(this.c))|0;}"
-           "getVariant():string{return '';}equals(o:unknown):boolean{return o "
-           "instanceof "
-           "$jdkLocale&&o.l===this.l&&o.c===this.c;}"
-           "getLanguage():string{return this.l;}getCountry():string{return "
-           "this.c;}toString():string{return "
-           "this.l+(this.c?'_'+this.c:'');}toLanguageTag():string{return "
-           "(this.l||'und')+(this.c?'-'+this.c:'');}";
   }
   if (!strcmp(kind, "ClassDesc")) {
     return "d:string;constructor(d:string){this.d=d;}descriptorString():string{return "
@@ -303,6 +285,12 @@ static void emit_descriptors(Java *j) {
   Name *classes = NULL;
   Java out = {.l = j->l};
   for (Name *item = j->sdk_objects; item; item = item->next) {
+    if (!strcmp(item->base, "Locale")) {
+      /* All modules have the same object for a language. */
+      write_word(
+          &out, format(j, "const %s = $knownLocale(%s);", item->type, item->parameter));
+      continue;
+    }
     if (!lookup(classes, item->base)) {
       declare(j, &classes, item->base, NULL, 1);
       write_word(&out, format(j, "class $jdk%s { %s }", item->base,

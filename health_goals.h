@@ -113,17 +113,13 @@ static const char *goal_type(Java *j, const ExerciseGoal *g) {
   for (int i = 0; i < 2 && g->type[i]; i++) {
     const char *type = g->type[i];
     if (!strcmp(type, "double")) {
-      j->wrappers = j->builders = 1;
+      j->wrappers = 1;
     } else if (!strcmp(type, "Duration")) {
       j->calendar |= 1;
-      j->amounts = j->throwables = 1;
+      j->amounts = 1;
     } else if (strcmp(type, "int")) {
       health_unit_type(j, health_unit(j, goal_parameter(j, type)));
-      j->throwables = 1;
     }
-  }
-  if (!strcmp(g->name, "RateOfPerceivedExertionGoal")) {
-    j->throwables = 1;
   }
   return goal_name(j, g);
 }

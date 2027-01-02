@@ -37,25 +37,23 @@ static const char *net_type(Java *j, const char *owner) {
   return NULL;
 }
 
-/* The helpers of this file. A library that makes connections lets a URL open one. */
+/* A library that makes connections lets a URL open one. */
 static const char *network_support(Java *j) {
-  static const char class[] = "class $JavaURL{ ";
   const Name *connection = lookup(j->libraries->classes, "java.net.HttpURLConnection");
-  const char *text = jvm_network_value_support, *at = strstr(text, class);
-  if (!connection || !connection->type || !at || !opens_addresses(j)) {
-    return text;
+  const char *port =
+      java_profile() == JAVA_ANDROID_SOURCE ? "$network.port = -1; " : "";
+  if (!connection || !connection->type || !opens_addresses(j)) {
+    return port;
   }
-  at += strlen(class);
   return format(j,
-                "import { HttpURLConnection as $Connection } from \"%s\"; "
-                "%.*sopenConnection():any{return new $Connection(this,"
-                "(address:string)=>new $JavaURL(address));}"
-                "openStream():any{return this.openConnection().getInputStream();} %s",
-                connection->type, (int)(at - text), text, at);
+                "import { HttpURLConnection as $Connection } from \"%s\"; %s"
+                "$network.open = (url: any) => new $Connection(url, "
+                "(address: string) => new $JavaURL(address)); ",
+                connection->type, port);
 }
 
 static void enable_network_values(Java *j) {
-  j->network_values = j->java_text = j->builders = j->pipelines = 1;
+  j->network_values = 1;
 }
 
 static const char *network_call(Java *j) {

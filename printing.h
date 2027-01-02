@@ -176,7 +176,6 @@ static const char *print_constructor(Java *j, const char *owner, Lexer look) {
   } else {
     if (group >= 6) {
       j->numeric |= 7;
-      j->builders = 1;
     }
     write_word(j, group >= 6   ? "new $PrintDimensions"
                   : group >= 3 ? "new $PrintReference"

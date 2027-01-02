@@ -2,7 +2,7 @@
  * choice subformats. Choice limits use the same adjacent doubles as Math. */
 static void enable_message_format(Java *j) {
   j->calendar |= 14;
-  j->wrappers = j->builders = j->text_format = j->locales = j->math_calls = 1;
+  j->wrappers = j->text_format = j->locales = j->math_calls = 1;
   j->numeric |= 3;
 }
 

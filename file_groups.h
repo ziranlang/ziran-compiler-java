@@ -23,9 +23,33 @@ typedef struct JavaFile {
   int shows_frames;          /* Asks an error for its stack trace. */
 } JavaFile;
 
+/* The names that the files of runtime/ export, see shared_names.h. */
+typedef struct SharedName {
+  struct SharedName *next;
+  const char *name;
+  unsigned file;
+} SharedName;
+
+enum { SHARED_BUCKETS = 512 };
+
+typedef struct {
+  int known;
+  SharedName *names[SHARED_BUCKETS];
+} SharedNames;
+
+/* What the Java files of one compilation have in common. */
+typedef struct {
+  JavaFile *files;
+  SharedNames shared;
+} JavaState;
+
+static JavaState *java_state(Java *j) {
+  return language_state(j->frontend, &java_language, sizeof(JavaState));
+}
+
 /* The groups of a program, found when the first of its files is read. */
 static JavaFile **program_files(Java *j) {
-  return language_state(j->frontend, &java_language, sizeof(JavaFile *));
+  return &java_state(j)->files;
 }
 
 static JavaFile *known_file(Java *j, const char *file) {

@@ -67,7 +67,6 @@ static const char *print_geometry_type(Java *j, int kind) {
   if (kind == PRINT_MARGINS) {
     return "$PrintMargins";
   }
-  j->throwables = 1;
   if (kind == PRINT_RANGE) {
     return "$PageRange";
   }

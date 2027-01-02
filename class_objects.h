@@ -192,6 +192,7 @@ static const char class_registry[] =
     "} "
     "function $markedClass(v: any): $JavaClass { "
     "  if (typeof v.typeName === 'string') return $namedClass(v.typeName); "
+    "  if (typeof v.$javaName === 'string') return $namedClass(v.$javaName); "
     "  if (Array.isArray(v)) return $knownClass('[Ljava.lang.Object;'); "
     "  let name = ''; const parents: string[] = []; "
     "  for (const key in v) if (key.startsWith('[[java:')) { "
@@ -508,24 +509,32 @@ static void annotation_record(Java *j, Name *class, Name *item) {
   j->locals = scope.locals;
 }
 
+/* The record of a class in a statement that fills it. In the library, a record that
+ * nothing reads is left out with what fills it: see codegen/pure.h. A program can look
+ * up its classes by name. */
+static const char *record(Java *j, const Name *item) {
+  return library_source(j, j->original->path) ? format(j, "/*@__PART__*/%s", item->type)
+                                              : item->type;
+}
+
 /* Build the visible groups from the nearest declaration. An inherited
  * group is hidden as a whole when the subclass declares the same annotation. */
 static void visible_annotations(Java *j, Name *item) {
   Name *d = lookup(j->declared_types, item->name);
   if (d && d->lazy) {
-    write_word(
-        j, format(j, "%s.initialize = () => %s.$initialize();", item->type, d->name));
+    write_word(j, format(j, "%s.initialize = () => %s.$initialize();", record(j, item),
+                         d->name));
   }
   const char *base =
       source_text(j->original->arena, item->name, strcspn(item->name, "["));
   if (primitive_descriptor(base) || !strncmp(binary_name(j, base), "java.", 5)) {
-    write_word(j, format(j, "%s.bootstrap = true;", item->type));
+    write_word(j, format(j, "%s.bootstrap = true;", record(j, item)));
   }
   if (d && !d->is_record) {
     for (Name *m = d->members; m; m = m->next) {
       if (!m->is_method && !m->is_static && !strcmp(m->type, "int") &&
           !strcmp(field_storage(j, d, m), m->name)) {
-        write_word(j, format(j, "%s.intFields.set('%s',%s);", item->type, m->name,
+        write_word(j, format(j, "%s.intFields.set('%s',%s);", record(j, item), m->name,
                              m->is_final ? "true" : "false"));
       }
     }
@@ -545,7 +554,8 @@ static void visible_annotations(Java *j, Name *item) {
       }
       declare(j, &seen, type->name, NULL, 0);
       const char *name = binary_name(j, type->name);
-      write_word(j, format(j, "%s.annotations.set('%s',() => [", item->type, name));
+      write_word(j,
+                 format(j, "%s.annotations.set('%s',() => [", record(j, item), name));
       int count = 0;
       for (Name *use = a; use; use = lookup(use->next, a->name)) {
         if (count++) {
@@ -563,7 +573,7 @@ static void visible_annotations(Java *j, Name *item) {
             annotation_type(j, piece(j, element->type, n - 2)) != type) {
           error(j, "invalid repeatable annotation container");
         }
-        write_word(j, format(j, "%s.containers.set('%s','%s');", item->type,
+        write_word(j, format(j, "%s.containers.set('%s','%s');", record(j, item),
                              binary_name(j, container->name), name));
       }
     }
@@ -744,13 +754,13 @@ static void reflect_members(Java *j, Name *item, Name *class) {
   const char *value = class->name;
   Name *around = j->descriptor;
   j->descriptor = class;
-  write_word(j, format(j, "%s.members = '%s'; %s.value = () => %s;", item->type,
-                       member_rows(j, class), item->type,
+  write_word(j, format(j, "%s.members = '%s'; %s.value = () => %s;", record(j, item),
+                       member_rows(j, class), record(j, item),
                        class->is_interface ? "null" : value));
   int number = 0;
   for (Name *m = class; m; m = m == class ? class->members : m->next) {
     if (*retained_names(j, m)) {
-      write_word(j, format(j, "%s.notes.set('%d',() => (", item->type, number));
+      write_word(j, format(j, "%s.notes.set('%d',() => (", record(j, item), number));
       annotation_record(j, class, m);
       write_word(j, "));");
     }
@@ -767,7 +777,7 @@ static void reflect_members(Java *j, Name *item, Name *class) {
                      "...a.slice(1));"
                    : "%s.build = (start: string, a: any[]): any => new (%s as "
                      "any)(...(start ? [start] : []), ...a);",
-               item->type, value, value));
+               record(j, item), value, value));
   }
 }
 
@@ -825,22 +835,23 @@ static void reflect_class(Java *j, Name *item) {
       asks(j, "isAssignableFrom")) {
     const char *base = class->base ? seen_kind(j, class, class->base) : "Object";
     base = class->is_interface ? NULL : piece(j, base, strcspn(base, "<"));
-    write_word(j, format(j, "%s.parents = [%s];", item->type,
+    write_word(j, format(j, "%s.parents = [%s];", record(j, item),
                          parent_names(j, item->name, "", 0)));
     if (base) {
       class_object(j, base);
-      write_word(j, format(j, "%s.parent = '%s';", item->type, binary_name(j, base)));
+      write_word(j,
+                 format(j, "%s.parent = '%s';", record(j, item), binary_name(j, base)));
     }
   }
   if (class->prefix && class->is_enum && class->type) {
-    write_word(j, format(j, "%s.constants = () => %s.values();", item->type,
+    write_word(j, format(j, "%s.constants = () => %s.values();", record(j, item),
                          library_value(j, class)));
     return;
   }
   int created = j->libraries->classes || java_program(j, j->original->path) > 1 ||
                 asks(j, "newInstance");
   if (keeps_json(j) && !own_module(j, class) && plain_collection(j, class)) {
-    write_word(j, format(j, "%s.create = () =>", item->type));
+    write_word(j, format(j, "%s.create = () =>", record(j, item)));
     Reread saved =
         reread(j, format(j, "new %s()", binary_name(j, class->name)), j->l.token.start);
     expression(j, NULL);
@@ -857,12 +868,13 @@ static void reflect_class(Java *j, Name *item) {
     return; /* A class of the JDK that the frontend describes itself. */
   }
   if (class->is_enum) {
-    write_word(j, format(j, "%s.constants = () => %s.values();", item->type, value));
+    write_word(j,
+               format(j, "%s.constants = () => %s.values();", record(j, item), value));
     return;
   }
   if (!class->outer && !class->is_record && !class->is_abstract &&
       (!class->constructors || lookup(class->arities, "0"))) {
-    write_word(j, format(j, "%s.create = () => new %s();", item->type, value));
+    write_word(j, format(j, "%s.create = () => new %s();", record(j, item), value));
   }
   const char *fields = "", *elements = "";
   for (Name *owner = class; owner && !owner->prefix;
@@ -883,8 +895,8 @@ static void reflect_class(Java *j, Name *item) {
       }
     }
   }
-  write_word(j, format(j, "%s.fieldTypes = {%s}; %s.elementTypes = {%s};", item->type,
-                       fields, item->type, elements));
+  write_word(j, format(j, "%s.fieldTypes = {%s}; %s.elementTypes = {%s};",
+                       record(j, item), fields, record(j, item), elements));
 }
 
 /* Describe the classes of this file before the imports are written. The class of a
@@ -942,7 +954,7 @@ static void emit_class_objects(Java *j) {
       visible_annotations(j, item);
     }
     if (modules) {
-      write_word(j, format(j, "%s.module = $javaModule;", item->type));
+      write_word(j, format(j, "%s.module = $javaModule;", record(j, item)));
     }
   }
   /* Class literals are usable from static initializers, before the first
@@ -977,13 +989,14 @@ static void emit_class_objects(Java *j) {
         java_program(j, j->original->path)) {
       all = format(j, "export const $class$%s = %s; %s", class->name, item->type, all);
     }
-    all =
-        format(j, "const %s = $class('%s',%s,'%s',%d,(value: unknown) => %s,'%s'); %s",
-               item->type, name, item->base, code ? code : "",
-               sdk                       ? sdk->modifiers
-               : class && !class->prefix ? class->access
-                                         : -1,
-               test, class_form(j, item->name), all);
+    all = format(
+        j, "const %s = %s$class('%s',%s,'%s',%d,(value: unknown) => %s,'%s'); %s",
+        item->type, library_source(j, j->original->path) ? "/*@__PURE__*/" : "", name,
+        item->base, code ? code : "",
+        sdk                       ? sdk->modifiers
+        : class && !class->prefix ? class->access
+                                  : -1,
+        test, class_form(j, item->name), all);
   }
   wrap(j, 0, all, "");
   if (modules) {
@@ -996,8 +1009,8 @@ static void class_table(Java *j) {
   const char *table = library_path(j, "java/lang/ClassTable");
   if (table && !strcmp(table, j->original->path)) {
     wrap(j, 0, class_registry, "");
-    wrap(j, 0, class_support, "");
-    j->error_text = 1; /* Errors of the engine and of libraries have no marker. */
+    wrap(j, 0, class_support,
+         ""); /* Errors of the engine and of libraries have no marker. */
   }
 }
 
@@ -1092,7 +1105,6 @@ static const char *object_class(Java *j, size_t start, const char *kind, int fix
   expect(j, "(");
   expect(j, ")");
   if (throwable_named(j, kind)) {
-    j->error_text = 1;
     class_object(j, "String");
     wrap(j, start, "$namedClass($errorClass(", "))");
     return "Class";

@@ -36,3 +36,15 @@ export function java_fieldAny(owner: any, name: string): any {
 export function java_fieldPutAny(owner: any, name: string, value: any): void {
   owner[name] = value;
 }
+
+/** The point, the sign between groups of digits and the zero of a language. */
+export function java_textSymbols(language: string): string {
+  const signs = [".", ",", "0"];
+  for (const part of new Intl.NumberFormat(language).formatToParts(1234567.5)) {
+    if (part.type === "decimal") signs[0] = part.value;
+    if (part.type === "group") signs[1] = part.value;
+  }
+  const zero = new Intl.NumberFormat(language).format(0);
+  if (zero.length === 1) signs[2] = zero;
+  return signs.join("");
+}

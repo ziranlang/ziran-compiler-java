@@ -95,18 +95,19 @@ static void emit_host(Java *j) {
          "");
   }
   for (Name *native = j->natives; native; native = native->next) {
-    wrap(
-        j, 0,
-        format(j,
-               "import { java_%s as $native_%s } from "
-               "\"%s/src/compiler/frontends/java/%s\"; ",
-               native->name, native->name, j->frontend->compiler_root,
-               !strncmp(native->name, "file", 4)  ? "files.c"
-               : !strncmp(native->name, "zip", 3) ? "zip.c"
-               : !strcmp(native->name, "print")   ? "console.c"
-               : !strncmp(native->name, "weak", 4) || !strncmp(native->name, "field", 5)
-                   ? "natives.ts"
-                   : "host.c"),
-        "");
+    wrap(j, 0,
+         format(j,
+                "import { java_%s as $native_%s } from "
+                "\"%s/src/compiler/frontends/java/%s\"; ",
+                native->name, native->name, j->frontend->compiler_root,
+                !strncmp(native->name, "file", 4)  ? "files.c"
+                : !strncmp(native->name, "zip", 3) ? "zip.c"
+                : !strcmp(native->name, "print")   ? "console.c"
+                : !strncmp(native->name, "weak", 4) ||
+                        !strncmp(native->name, "field", 5) ||
+                        !strncmp(native->name, "text", 4)
+                    ? "natives.ts"
+                    : "host.c"),
+         "");
   }
 }

@@ -34,7 +34,6 @@ static int sdk_string_iterator(Java *j, const char *type) {
 
 static const char *enable_splitter(Java *j) {
   j->text_utils |= TEXT_SPLITTER;
-  j->throwables = 1;
   return "$SimpleStringSplitter";
 }
 
@@ -79,7 +78,6 @@ static const char *text_utils_member(Java *j, const char *member, Lexer look) {
     j->text_utils |= text_methods[i].feature;
     switch (text_methods[i].feature) {
     case TEXT_JOIN:
-      j->builders = 1;
       break;
     case TEXT_SPLIT:
       j->scan = 1;
@@ -88,7 +86,6 @@ static const char *text_utils_member(Java *j, const char *member, Lexer look) {
       j->char_sequences = 1;
       break;
     case TEXT_CLASSIFY:
-      j->character_data = 1;
       break;
     }
     return text_methods[i].result;

@@ -120,7 +120,7 @@ static const char *management_type(const char *owner) {
 }
 
 static void enable_management(Java *j) {
-  j->throwables = j->management = j->maps = j->sequences = 1;
+  j->management = j->maps = j->sequences = 1;
 }
 
 static const char *management_call(Java *j) {

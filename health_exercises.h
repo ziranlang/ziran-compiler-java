@@ -57,7 +57,6 @@ static const char *exercise_type(Java *j, int kind) {
                                       "$LocationBuilder"};
   int value = (kind - 1) / 2;
   j->exercises |= 1 << value;
-  j->throwables = 1;
   j->calendar |= JAVA_EPOCH_INSTANT;
   health_unit_type(j,
                    health_unit(j, goal_parameter(j, value == 1 ? "Mass" : "Length")));
