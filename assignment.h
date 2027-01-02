@@ -170,10 +170,37 @@ static int unassigned(BlankLocal *local, Node *n) {
   }
 }
 
+static int mentions_this(const Node *n) {
+  if (!n) {
+    return 0;
+  }
+  if (n->kind == N_NAME && n->text && !strcmp(n->text, "this")) {
+    return 1;
+  }
+  for (const Node *item = n->items; item; item = item->next) {
+    if (mentions_this(item)) {
+      return 1;
+    }
+  }
+  return mentions_this(n->a) || mentions_this(n->b) || mentions_this(n->c) ||
+         mentions_this(n->d);
+}
+
+/* A static method is a plain function: nothing passes it its class. */
+static void static_function(Node *n) {
+  Node *first = n->kind == N_FUNCTION ? n->items : NULL;
+  if (first && first->a && first->a->kind == N_NAME && first->a->text &&
+      !strcmp(first->a->text, "this") && first->annotation &&
+      first->annotation->kind == N_TYPE_QUERY && !mentions_this(n->a)) {
+    n->items = first->next;
+  }
+}
+
 static void java_assignments(Node *n) {
   if (!n) {
     return;
   }
+  static_function(n);
   if (n->kind == N_BLOCK) {
     for (Node *decl = n->items; decl; decl = decl->next) {
       if (decl->kind != N_VARIABLES) {

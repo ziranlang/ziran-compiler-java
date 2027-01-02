@@ -8624,4 +8624,5 @@ const Language java_language = {.parse = java_parse,
                                 .trace_source = 1,
                                 .replace_binary_classes = 1,
                                 .nonnull_primitives = 1,
+                                .fixed_methods = 1,
                                 .nan_unit_power = 1};
