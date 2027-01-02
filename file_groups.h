@@ -110,6 +110,25 @@ static void add_file(Java *j, Name **files, const char *file, const char *from) 
   }
 }
 
+/* The file of a class that the text names with its package, such as shop.parts.Wheel.
+ * The JDK has its own way for a full name. */
+static const char *written_file(Java *j) {
+  const char *start = j->l.token.text;
+  Lexer look = j->l;
+  if (*start < 'a' || *start > 'z' || !strcmp(start, "java")) {
+    return NULL;
+  }
+  int upper = 0;
+  const char *name = start;
+  for (lex_next(&look); !upper && token_take(&look, ".") &&
+                        look.token.kind == TOK_NAME && strlen(name) < 400;
+       lex_next(&look)) {
+    name = format(j, "%s.%s", name, look.token.text);
+    upper = *look.token.text >= 'A' && *look.token.text <= 'Z';
+  }
+  return upper ? source_import(j, name, j->l.token.start) : NULL;
+}
+
 /* The other files whose classes a file names. */
 static Name *used_files(Java *j, const char *file, JavaFile *asks) {
   Java *unit = file_header(j, file);
@@ -129,6 +148,9 @@ static Name *used_files(Java *j, const char *file, JavaFile *asks) {
         !lookup(seen, name)) {
       declare(j, &seen, name, NULL, 0);
       add_file(j, &files, class_file(unit, name), file);
+    }
+    if (unit->l.token.kind == TOK_NAME && !selector && after(unit, ".")) {
+      add_file(j, &files, written_file(unit), file);
     }
     if (token_is(&unit->l, "getClass")) {
       Lexer look = unit->l;

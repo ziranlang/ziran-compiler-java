@@ -20,8 +20,9 @@ export class $jdkLocale {
     script: string = "",
     extensions: string = ""
   ) {
-    if (lang === null || country === null || variant === null)
+    if (lang === null || country === null || variant === null) {
       throw new Error("NullPointerException");
+    }
     const l = lang.toLowerCase();
     this.l = l === "iw" ? "he" : l === "ji" ? "yi" : l === "in" ? "id" : l;
     this.c = country.toUpperCase();
@@ -53,23 +54,33 @@ export class $jdkLocale {
     let match = false;
     for (let i = 0; i < a.length; i++) {
       if (a[i].length === 1) {
-        if (match) break;
+        if (match) {
+          break;
+        }
         match = a[i] === k;
-      } else if (match) result += (result ? "-" : "") + a[i];
+      } else if (match) {
+        result += (result ? "-" : "") + a[i];
+      }
     }
     return match ? result : null;
   }
   getUnicodeLocaleType(key: string): any {
     const value = this.getExtension(117);
-    if (value === null) return null;
+    if (value === null) {
+      return null;
+    }
     const a = value.split("-");
     let result = "";
     let match = false;
     for (let i = 0; i < a.length; i++) {
       if (a[i].length === 2) {
-        if (match) break;
+        if (match) {
+          break;
+        }
         match = a[i] === key.toLowerCase();
-      } else if (match) result += (result ? "-" : "") + a[i];
+      } else if (match) {
+        result += (result ? "-" : "") + a[i];
+      }
     }
     return match ? result : null;
   }
@@ -77,7 +88,9 @@ export class $jdkLocale {
     return new $jdkLocale(this.l, this.c, this.v, this.script, this.ext);
   }
   stripExtensions() {
-    return this.hasExtensions() ? new $jdkLocale(this.l, this.c, this.v, this.script) : this;
+    return this.hasExtensions()
+      ? new $jdkLocale(this.l, this.c, this.v, this.script)
+      : this;
   }
   equals(o: any) {
     return (
@@ -91,7 +104,9 @@ export class $jdkLocale {
   }
   stringHash(s: string): number {
     let h = 0;
-    for (let i = 0; i < s.length; i++) h = (31 * h + s.charCodeAt(i)) | 0;
+    for (let i = 0; i < s.length; i++) {
+      h = (31 * h + s.charCodeAt(i)) | 0;
+    }
     return h;
   }
   hashCode(): number {
@@ -104,13 +119,17 @@ export class $jdkLocale {
     );
   }
   toString(): string {
-    if (!this.l && !this.c) return "";
+    if (!this.l && !this.c) {
+      return "";
+    }
     const extra = this.script || this.ext;
     return (
       this.l +
       (this.c || this.v || extra ? "_" + this.c : "") +
       (this.v ? "_" + this.v : "") +
-      (extra ? "_#" + this.script + (this.script && this.ext ? "_" : "") + this.ext : "")
+      (extra
+        ? "_#" + this.script + (this.script && this.ext ? "_" : "") + this.ext
+        : "")
     );
   }
   toLanguageTag(): string {
@@ -124,11 +143,15 @@ export class $jdkLocale {
     );
   }
   getISO3Language() {
-    if (this.l.length === 3 || !this.l) return this.l;
+    if (this.l.length === 3 || !this.l) {
+      return this.l;
+    }
     return $labelRow("l", this.l)[2];
   }
   getISO3Country() {
-    if (!this.c) return "";
+    if (!this.c) {
+      return "";
+    }
     return $labelRow("r", this.c)[2];
   }
   getDisplayLanguage(loc: any = null) {
@@ -142,30 +165,53 @@ export class $jdkLocale {
       c = this.getDisplayCountry(loc);
     return l && c ? l + " (" + c + ")" : l || c;
   }
+  get "[[java:java.util.Locale]]"(): boolean {
+    return true;
+  }
+  get "[[java:java.lang.Cloneable]]"(): boolean {
+    return true;
+  }
 }
 export const $knownLocales: { [tag: string]: $jdkLocale } = {};
+
 export function $knownLocale(l: string, c: string): $jdkLocale {
   const tag = l + "-" + c;
   let known = $knownLocales[tag];
-  if (!known) known = $knownLocales[tag] = new $jdkLocale(l, c);
+  if (!known) {
+    known = $knownLocales[tag] = new $jdkLocale(l, c);
+  }
   return known;
 }
+
 export let $defaultLocale: any = null;
+
 export function $labelIndex(loc: any): number {
   const lang = loc === null ? $locales.getDefault().getLanguage() : loc.getLanguage();
-  if (lang === "en" || lang === "") return 3;
-  if (lang === "fr") return 4;
-  if (lang === "de") return 5;
+  if (lang === "en" || lang === "") {
+    return 3;
+  }
+  if (lang === "fr") {
+    return 4;
+  }
+  if (lang === "de") {
+    return 5;
+  }
   throw new Error("Unsupported display language");
 }
+
 export function $labelRow(kind: string, code: string): string[] {
   const prefix = kind + "|" + code + "|";
   for (let i = 0; i < $localeRows.length; i++) {
     const r = $localeRows[i];
-    if (r.startsWith(prefix)) return r.split("|");
+    if (r.startsWith(prefix)) {
+      return r.split("|");
+    }
   }
-  throw new Error(kind === "c" ? "IllegalArgumentException" : "MissingResourceException");
+  throw new Error(
+    kind === "c" ? "IllegalArgumentException" : "MissingResourceException"
+  );
 }
+
 export class $Currency {
   row: string[];
   get $javaName(): string {
@@ -195,6 +241,9 @@ export class $Currency {
   toString() {
     return this.getCurrencyCode();
   }
+  get "[[java:java.util.Currency]]"(): boolean {
+    return true;
+  }
 }
 export class $LocaleFactory {
   cache = new Map<string, any>();
@@ -202,22 +251,34 @@ export class $LocaleFactory {
   of(l: string, c: string = "", v: string = ""): any {
     const k = new $jdkLocale(l, c, v),
       s = k.toString();
-    if (!this.cache.has(s)) this.cache.set(s, k);
+    if (!this.cache.has(s)) {
+      this.cache.set(s, k);
+    }
     return this.cache.get(s);
   }
   getInstance(arg: any): any {
-    if (arg === null) throw new Error("NullPointerException");
+    if (arg === null) {
+      throw new Error("NullPointerException");
+    }
     const s = typeof arg === "string" ? arg : $labelRow("r", arg.getCountry())[6];
-    if (!s && typeof arg !== "string") return null;
-    if (!this.money.has(s)) this.money.set(s, new $Currency($labelRow("c", s)));
+    if (!s && typeof arg !== "string") {
+      return null;
+    }
+    if (!this.money.has(s)) {
+      this.money.set(s, new $Currency($labelRow("c", s)));
+    }
     return this.money.get(s);
   }
   getDefault(): any {
-    if ($defaultLocale === null) $defaultLocale = this.of("en", "US");
+    if ($defaultLocale === null) {
+      $defaultLocale = this.of("en", "US");
+    }
     return $defaultLocale;
   }
   setDefault(l: any) {
-    if (l === null) throw new Error("NullPointerException");
+    if (l === null) {
+      throw new Error("NullPointerException");
+    }
     $defaultLocale = l;
   }
   getISOCountries() {
@@ -228,28 +289,42 @@ export class $LocaleFactory {
   }
   codes(kind: string) {
     const a: string[] = [];
-    for (let i = 0; i < $localeRows.length; i++)
-      if ($localeRows[i].startsWith(kind + "|")) a.push($localeRows[i].split("|")[1]);
+    for (let i = 0; i < $localeRows.length; i++) {
+      if ($localeRows[i].startsWith(kind + "|")) {
+        a.push($localeRows[i].split("|")[1]);
+      }
+    }
     return a;
   }
   forLanguageTag(tag: string) {
-    if (tag === null) throw new Error("NullPointerException");
+    if (tag === null) {
+      throw new Error("NullPointerException");
+    }
     const parts = tag.split("-");
     const lang = parts[0].toLowerCase();
-    if (lang.length < 2 || lang.length > 8) return new $jdkLocale("");
+    if (lang.length < 2 || lang.length > 8) {
+      return new $jdkLocale("");
+    }
     let i = 1,
       script = "",
       country = "",
       variant = "",
       ext = "";
-    if (i < parts.length && parts[i].length === 4) script = parts[i++];
+    if (i < parts.length && parts[i].length === 4) {
+      script = parts[i++];
+    }
     if (
       i < parts.length &&
       (parts[i].length === 2 || (parts[i].length === 3 && Number(parts[i]) >= 0))
-    )
+    ) {
       country = parts[i++];
-    while (i < parts.length && parts[i].length >= 4) variant += (variant ? "_" : "") + parts[i++];
-    if (i + 1 < parts.length && parts[i].length === 1) ext = parts.slice(i).join("-");
+    }
+    while (i < parts.length && parts[i].length >= 4) {
+      variant += (variant ? "_" : "") + parts[i++];
+    }
+    if (i + 1 < parts.length && parts[i].length === 1) {
+      ext = parts.slice(i).join("-");
+    }
     return new $jdkLocale(lang === "und" ? "" : lang, country, variant, script, ext);
   }
 }
@@ -296,10 +371,16 @@ export class $LocaleBuilder {
     let keep = false;
     const b: string[] = [];
     for (let i = 0; i < a.length; i++) {
-      if (a[i].length === 1) keep = a[i] !== key;
-      if (keep) b.push(a[i]);
+      if (a[i].length === 1) {
+        keep = a[i] !== key;
+      }
+      if (keep) {
+        b.push(a[i]);
+      }
     }
-    if (v !== null && v.length) b.push(key, v.toLowerCase().split("_").join("-"));
+    if (v !== null && v.length) {
+      b.push(key, v.toLowerCase().split("_").join("-"));
+    }
     this.value.ext = b.join("-");
     return this;
   }
@@ -308,12 +389,18 @@ export class $LocaleBuilder {
     let keep = true;
     const b: string[] = [];
     for (let i = 0; i < a.length; i++) {
-      if (a[i].length === 2) keep = a[i] !== k;
-      if (keep && a[i]) b.push(a[i]);
+      if (a[i].length === 2) {
+        keep = a[i] !== k;
+      }
+      if (keep && a[i]) {
+        b.push(a[i]);
+      }
     }
     if (v !== null) {
       b.push(k);
-      if (v.length) b.push(v);
+      if (v.length) {
+        b.push(v);
+      }
     }
     return this.setExtension(117, b.join("-"));
   }
@@ -322,7 +409,9 @@ export class $LanguageRange {
   r: string;
   w: number;
   constructor(r: string, w: number = 1) {
-    if (w < 0 || w > 1 || !r.length) throw new Error("IllegalArgumentException");
+    if (w < 0 || w > 1 || !r.length) {
+      throw new Error("IllegalArgumentException");
+    }
     this.r = r.toLowerCase();
     this.w = w;
   }

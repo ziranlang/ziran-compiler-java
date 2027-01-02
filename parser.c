@@ -546,6 +546,7 @@ static void load_library(Java *j, const char *directory);
 static Name *library_class(Java *j, const char *name);
 static int readable(const char *path);
 static void name_in_type(Java *j, Name *class);
+static Name *declare_last(Java *j, Name **names, const char *name, const char *type);
 static const char *library_name(Java *j, Name *class);
 static const char *library_value(Java *j, Name *class);
 static const char *library_storage(Java *j, Name *class, const char *kind);
@@ -743,10 +744,12 @@ static const char *declare_qualified(Java *j, const char *qualified,
   if (!file) {
     return NULL;
   }
-  Name *known = lookup(j->declared_types, simple);
+  Name *known = lookup(j->declared_types, simple),
+       *bound = lookup(j->qualified, simple);
   /* A class of the program can have the same name. */
-  if (known ? !known->type || strcmp(known->type + (*known->type == '$'), qualified)
-            : lookup(j->units, simple) != NULL) {
+  if (known
+          ? !known->type || strcmp(known->type + (*known->type == '$'), qualified)
+          : lookup(j->units, simple) != NULL || (bound && strcmp(bound->type, file))) {
     Name *class = lookup(source_file(j, file)->units, simple);
     if (!class) {
       error(j, "ambiguous qualified source name");
@@ -754,10 +757,11 @@ static const char *declare_qualified(Java *j, const char *qualified,
     return library_value(j, class);
   }
   if (!known) {
-    if (!lookup(j->qualified, simple)) {
+    if (!bound) {
       declare(j, &j->qualified, simple, file, 0);
     }
-    declare(j, &j->declared_types, simple, shipped_class(j, qualified), 0);
+    /* The import is for the whole file, not only for the block that names the class. */
+    declare_last(j, &j->declared_types, simple, shipped_class(j, qualified));
     /* An earlier mention can have found that the name has no class. */
     Name *resolved = j->spelled ? lookup(j->spelled->resolved, simple) : NULL;
     if (resolved && !resolved->library) {
@@ -1664,8 +1668,24 @@ static int calendar_type(const char *owner) {
 
 /* The other classes of java.time but those that format. */
 static int time_type(const char *owner) {
-  return !strncmp(owner, "java.time.", 10) && strncmp(owner + 10, "format.", 7) &&
+  return !strncmp(owner, "java.time.", 10) &&
+         (strncmp(owner + 10, "format.", 7) ||
+          !strcmp(owner + strlen(owner) - 5, "Style")) &&
          !strstr(owner, "Exception");
+}
+
+/* The classes of java.util for dates with a zone, whose values are not typed. */
+static int util_time_type(const char *owner) {
+  static const char *const names[] = {"Calendar", "Calendar.Builder",
+                                      "GregorianCalendar", "SimpleTimeZone",
+                                      "TimeZone"};
+  for (size_t i = 0;
+       !strncmp(owner, "java.util.", 10) && i < sizeof names / sizeof *names; i++) {
+    if (!strcmp(owner + 10, names[i])) {
+      return 1;
+    }
+  }
+  return 0;
 }
 
 static const char *mapped_type(Java *j, const char *base) {
@@ -1794,6 +1814,10 @@ static const char *mapped_type(Java *j, const char *base) {
     j->calendar |= 1;
     return "any";
   }
+  if (imported_owner && util_time_type(imported_owner)) {
+    j->calendar |= 2;
+    return "any";
+  }
   if (imported_owner && !strcmp(imported_owner, "java.util.BitSet")) {
     j->bits = 1;
     return "any";
@@ -1887,7 +1911,7 @@ static const char *mapped_type(Java *j, const char *base) {
     j->bits = 1;
     return "$JavaBits";
   }
-  if (!strcmp(base, "java.util.HexFormat")) {
+  if (imported_owner && !strcmp(imported_owner, "java.util.HexFormat")) {
     j->hex_format = 1;
     return "$HexFormat";
   }
@@ -1931,6 +1955,8 @@ static const char *mapped_type(Java *j, const char *base) {
   if (text_format_type(base)) {
     if (!strncmp(base, "java.time.", 10)) {
       enable_time_format(j);
+    } else if (strstr(base, "DateFormat")) {
+      j->calendar |= 6;
     }
     j->text_format = 1;
     return text_format_type(base);
@@ -2078,7 +2104,8 @@ static const char *mapped_type(Java *j, const char *base) {
     j->char_sequences = 1;
     return "$JavaCharSequence";
   }
-  if (!strcmp(base, "Number") && !lookup(j->declared_types, base)) {
+  if ((!strcmp(base, "Number") || !strcmp(base, "Record")) &&
+      !lookup(j->declared_types, base)) {
     return "any";
   }
   if (comparable_kind(j, base)) {
@@ -3256,7 +3283,15 @@ static const char *type_test(Java *j, const char *name) {
   }
   const char *base = source_text(j->l.source->arena, name, strcspn(name, "<"));
   const Name *import = lookup(j->declared_types, base);
-  const JavaFn *fn = function_type(import && import->type ? import->type : base);
+  const char *owner = import && import->type ? import->type : base;
+  if (!strcmp(owner, "java.nio.ByteOrder")) {
+    return "value === 'BIG_ENDIAN' || value === 'LITTLE_ENDIAN'";
+  }
+  const char *binary = binary_name(j, base);
+  if (!strcmp(binary, "java.io.Serializable") || !strcmp(binary, "java.lang.Enum")) {
+    return binary[5] == 'i' ? "$serializable(value)" : "$isEnum(value)";
+  }
+  const JavaFn *fn = function_type(owner);
   const char *function = tested_function(j, base);
   if (function) {
     /* A lambda, or an object of a class that has the method. */
@@ -4416,7 +4451,8 @@ static const char *operand(Java *j, int *bounded) {
           convert(j, start, cast, from);
           return cast;
         }
-        if (function_type(imported_type(j, piece(j, cast, strcspn(cast, "<"))))) {
+        if (function_type(imported_type(j, piece(j, cast, strcspn(cast, "<")))) &&
+            strcmp(from, "Object")) {
           /* A lambda is an object of the interface that its use names. */
           wrap(j, start, "(", format(j, "as any as %s)", mapped_type(j, cast)));
           return cast;
@@ -4444,7 +4480,7 @@ static const char *operand(Java *j, int *bounded) {
       }
       const char *from = operation(j, 14);
       Name *class = class_of(j, cast);
-      if ((class && class->prefix) || comparable_kind(j, cast) ||
+      if ((class && class->prefix) ||
           type_variable(j, piece(j, cast, strcspn(cast, "[<")))) {
         /* Types of a library describe its values, so no check is needed to read them.
          * Java itself does not check a cast to a type parameter. */
@@ -4457,18 +4493,21 @@ static const char *operand(Java *j, int *bounded) {
         } else {
           cast_box(j, start, cast);
         }
-      } else if (cast[strlen(cast) - 1] == ']' || strchr(cast, '<') ||
-                 !strcmp(from, cast)) {
-        size_t n = strcspn(cast, "[");
-        wrap(j, start, "(",
-             format(j, "as any as %s%s)", mapped_type(j, piece(j, cast, n)), cast + n));
       } else {
-        wrap(j, start,
-             format(j,
-                    "((value: unknown) => { if (value !== null && !(%s)) throw new "
-                    "Error('ClassCastException'); return value as %s; })(",
-                    type_test(j, cast), mapped_type(j, cast)),
-             ")");
+        size_t n = strcspn(cast, "[");
+        const char *target =
+            format(j, "%s%s", mapped_type(j, piece(j, cast, n)), cast + n);
+        if (!strcmp(from, cast) ||
+            ((cast[n] || strchr(cast, '<')) && strcmp(from, "Object"))) {
+          wrap(j, start, "(", format(j, "as any as %s)", target));
+        } else {
+          wrap(j, start,
+               format(j,
+                      "((value: unknown) => { if (value !== null && !(%s)) throw new "
+                      "Error('ClassCastException'); return value as any as %s; })(",
+                      type_test(j, cast), target),
+               ")");
+        }
       }
       return cast;
     }
@@ -4826,6 +4865,12 @@ static const char *operand(Java *j, int *bounded) {
        * Subsequent members operate on the value returned by that export. */
       int instance = !type_qualifier;
       type_qualifier = 0;
+      if (!strcmp(name, "getDeclaringClass") && after(j, ")") &&
+          !strcmp(binary_name(j, piece(j, kind, strcspn(kind, "<"))),
+                  "java.lang.Enum")) {
+        kind = declaring_class(j, primary_start);
+        continue;
+      }
       if (token_is(&j->l, "(") && ((!strcmp(name, "getClass") && after(j, ")")) ||
                                    (!strcmp(name, "getDeclaringClass") &&
                                     class_of(j, kind) && class_of(j, kind)->is_enum))) {
@@ -5370,7 +5415,12 @@ static const char *class_marker(Java *j, const char *name, int declaration) {
     name = import->type + (*import->type == '$');
   } else if (local && local->binary) {
     name = local->binary;
+
+  } else if (!local && !class && !declaration &&
+             sdk_type_info(j, format(j, "java.lang.%s", name))) {
+    package = "java.lang";
   }
+
   size_t length = strlen(name) + (package ? strlen(package) : 0) + 20;
   char *marker = source_alloc(j->l.source->arena, length);
   snprintf(marker, length, "\"[[java:%s%s%s]]\"", package ? package : "",

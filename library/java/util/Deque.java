@@ -1,37 +1,41 @@
 package java.util;
 
-public interface Deque<E> extends Queue<E> {
-  void addFirst(E value);
+public interface Deque<E> extends Queue<E>, SequencedCollection<E> {
+    void addFirst(E value);
 
-  void addLast(E value);
+    void addLast(E value);
 
-  boolean offerFirst(E value);
+    boolean offerFirst(E value);
 
-  boolean offerLast(E value);
+    boolean offerLast(E value);
 
-  E getFirst();
+    E getFirst();
 
-  E getLast();
+    E getLast();
 
-  E peekFirst();
+    E peekFirst();
 
-  E peekLast();
+    E peekLast();
 
-  E pollFirst();
+    E pollFirst();
 
-  E pollLast();
+    E pollLast();
 
-  E removeFirst();
+    E removeFirst();
 
-  E removeLast();
+    E removeLast();
 
-  boolean removeFirstOccurrence(Object value);
+    boolean removeFirstOccurrence(Object value);
 
-  boolean removeLastOccurrence(Object value);
+    boolean removeLastOccurrence(Object value);
 
-  void push(E value);
+    void push(E value);
 
-  E pop();
+    E pop();
 
-  Iterator<E> descendingIterator();
+    Iterator<E> descendingIterator();
+
+    default Deque<E> reversed() {
+        return new ReversedDeque<E>(this);
+    }
 }

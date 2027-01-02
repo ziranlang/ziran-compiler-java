@@ -15,6 +15,21 @@ static int declares_class(Java *j, const char *simple) {
   return 0;
 }
 
+/* Whether NAME starts a name like `pack.Type`: the source uses it only before a dot, so
+ * that it is no variable. */
+static int names_package(Java *j, const char *name) {
+  int member = 0;
+  for (Lexer look = j->l; look.token.kind != TOK_END;) {
+    int starts = !member && token_is(&look, name);
+    member = token_is(&look, ".");
+    lex_next(&look);
+    if (starts && !token_is(&look, ".")) {
+      return 0;
+    }
+  }
+  return 1;
+}
+
 static Name *written_class(Java *j, const char *qualified, const char *simple,
                            size_t at) {
   const char *file = source_import(j, qualified, at);
@@ -35,14 +50,37 @@ static int names_alone(Java *j, const char *simple) {
   return 0;
 }
 
-/* The name for a class of java.math or java.util, as if an import named it. The other
- * packages of the JDK have their own way for a full name. */
+/* Whether the class QUALIFIED of the JDK can get a name as if an import named it. The
+ * desktop packages have their own way for a full name. */
+static int names_like_import(Java *j, const char *qualified, const char *simple) {
+  static const char *const own[] = {"applet.", "awt.", "beans.", "rmi.", "sql."};
+  if (java_profile() != JAVA_JDK || strncmp(qualified, "java.", 5)) {
+    return 0;
+  }
+  for (size_t i = 0; i < sizeof own / sizeof *own; i++) {
+    if (!strncmp(qualified + 5, own[i], strlen(own[i]))) {
+      return 0;
+    }
+  }
+  int top =
+      !strncmp(qualified, "java.util.", 10) || !strncmp(qualified, "java.math.", 10);
+  return (top && qualified + 10 == strstr(qualified, simple)) ||
+         library_file(j, qualified) || sdk_class(j, qualified);
+}
+
+/* The name for a class of the JDK, as if an import named it. */
 static const char *written_binding(Java *j, const char *qualified, const char *simple,
                                    size_t at) {
-  if (java_profile() != JAVA_JDK ||
-      (strncmp(qualified, "java.util.", 10) && strncmp(qualified, "java.math.", 10)) ||
-      (qualified + 10 != strstr(qualified, simple) && !library_file(j, qualified))) {
+  if (!names_like_import(j, qualified, simple)) {
     return NULL;
+  }
+  if (!strncmp(qualified, "java.lang.", 10) && !strchr(qualified + 10, '.')) {
+    /* These need no import. */
+    return lookup(j->declared_types, simple) || declares_class(j, simple) ||
+                   (j->package &&
+                    source_import(j, format(j, "%s.%s", j->package, simple), at))
+               ? NULL
+               : simple;
   }
   qualified = shipped_class(j, qualified);
   Name *declared = lookup(j->declared_types, simple);
@@ -116,7 +154,9 @@ static void written_names(Java *j) {
       end = look.token.end;
       lex_next(&look);
     }
-    if (!simple || strchr(qualified, '.') + 1 == strstr(qualified, simple)) {
+    if (!simple || (strchr(qualified, '.') + 1 == strstr(qualified, simple) &&
+                    (!source_import(j, qualified, first.start) ||
+                     !names_package(j, first.text)))) {
       continue;
     }
     Name *seen = lookup(known, qualified);
@@ -132,6 +172,11 @@ static void written_names(Java *j) {
       }
       if (class) {
         seen->type = unaliased(j, library_name(j, class));
+        if (strlen(seen->type) > strlen(qualified)) {
+          seen->type = format(j, "$$%u", ++j->serial);
+          declare_last(j, &j->declared_types, seen->type, class->name)->library = class;
+          spelling(j, class, NULL)->type = seen->type;
+        }
       }
     }
     if (!seen->type && head) {

@@ -19,7 +19,9 @@ static const char *bit_set_call(Java *j) {
 }
 
 static const char bit_set_support[] =
-    "class $JavaBits { "
+    "class $JavaBits {"
+    "get $javaName():string{return 'java.util.BitSet';} "
+    "get '[[java:java.util.BitSet]]'():boolean{return true;} "
     "words:number[]=[];cap:number;sticky:boolean; "
     "constructor(...args:any[]){const n=args.length?args[0]:64;const "
     "sticky=args.length===2?args[1]:args.length>0;if(n<0)throw new "

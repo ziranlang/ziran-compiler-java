@@ -75,6 +75,7 @@ static int generated_method(Java *j, const char *name, const char *kind) {
 /* The methods of java.lang.Object, which go by the components of a record. */
 static void record_methods(Java *j) {
   const Name *components = j->descriptor->components;
+  write_word(j, "get '[[java:java.lang.Record]]'(): boolean { return true; }");
   if (generated_method(j, "toString", "String")) {
     write_word(j,
                format(j, "toString(): string { return '%s['", simple_name(j->owner)));
@@ -298,6 +299,7 @@ static void enum_constants(Java *j) {
   if (!token_is(&j->l, "}")) {
     expect(j, ";");
   }
+  write_word(j, "get '[[java:java.lang.Enum]]'(): boolean { return true; }");
   write_word(j, "$ordinal: number = 0; $name: string = ''; ordinal(): number { return "
                 "this.$ordinal; } name(): string { return this.$name; } equals(other: "
                 "unknown): boolean { return this === other; }");

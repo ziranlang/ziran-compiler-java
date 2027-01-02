@@ -4,14 +4,23 @@ import { $decodeString, $stringEncoding } from "../../../shared/jvm/text.ts";
 import { $plainInput } from "./streams.ts";
 
 export function $stringRegex(op: string, s: string, re: string, arg: any = 0): any {
-  if (s === null || re === null) throw new Error("NullPointerException");
+  if (s === null || re === null) {
+    throw new Error("NullPointerException");
+  }
   const p = new $Pattern(re);
-  if (op === "split") return p.split(s, arg);
-  if (op === "splitWithDelimiters") return p.splitWithDelimiters(s, arg);
+  if (op === "split") {
+    return p.split(s, arg);
+  }
+  if (op === "splitWithDelimiters") {
+    return p.splitWithDelimiters(s, arg);
+  }
   const m = p.matcher(s);
-  if (op === "matches") return m.matches();
+  if (op === "matches") {
+    return m.matches();
+  }
   return op === "replaceFirst" ? m.replaceFirst(arg) : m.replaceAll(arg);
 }
+
 export class $StringJoiner {
   parts: string[] = [];
   d: string;
@@ -22,14 +31,18 @@ export class $StringJoiner {
     return "java.util.StringJoiner";
   }
   constructor(d: string, p: string = "", s: string = "") {
-    if (d === null || p === null || s === null) throw new Error("NullPointerException");
+    if (d === null || p === null || s === null) {
+      throw new Error("NullPointerException");
+    }
     this.d = d;
     this.p = p;
     this.s = s;
     this.empty = p + s;
   }
   setEmptyValue(v: string) {
-    if (v === null) throw new Error("NullPointerException");
+    if (v === null) {
+      throw new Error("NullPointerException");
+    }
     this.empty = v;
     return this;
   }
@@ -38,7 +51,9 @@ export class $StringJoiner {
     return this;
   }
   merge(o: $StringJoiner) {
-    if (o.parts.length) this.add(o.parts.join(o.d));
+    if (o.parts.length) {
+      this.add(o.parts.join(o.d));
+    }
     return this;
   }
   toString() {
@@ -46,6 +61,9 @@ export class $StringJoiner {
   }
   length() {
     return this.toString().length;
+  }
+  get "[[java:java.util.StringJoiner]]"(): boolean {
+    return true;
   }
 }
 export class $Tokens {
@@ -57,7 +75,9 @@ export class $Tokens {
     return "java.util.StringTokenizer";
   }
   constructor(s: string, d: string = " \t\n\r\f", keep: boolean = false) {
-    if (s === null) throw new Error("NullPointerException");
+    if (s === null) {
+      throw new Error("NullPointerException");
+    }
     this.s = s;
     this.d = d;
     this.keep = keep;
@@ -66,16 +86,26 @@ export class $Tokens {
     return this.s.codePointAt(i)! > 65535 ? 2 : 1;
   }
   isDelimiter(i: number) {
-    if (this.d === null) throw new Error("NullPointerException");
+    if (this.d === null) {
+      throw new Error("NullPointerException");
+    }
     return this.d.indexOf(this.s.substring(i, i + this.width(i))) >= 0;
   }
   start(i: number) {
-    if (!this.keep) while (i < this.s.length && this.isDelimiter(i)) i += this.width(i);
+    if (!this.keep) {
+      while (i < this.s.length && this.isDelimiter(i)) {
+        i += this.width(i);
+      }
+    }
     return i;
   }
   end(i: number) {
-    if (this.keep && this.isDelimiter(i)) return i + this.width(i);
-    while (i < this.s.length && !this.isDelimiter(i)) i += this.width(i);
+    if (this.keep && this.isDelimiter(i)) {
+      return i + this.width(i);
+    }
+    while (i < this.s.length && !this.isDelimiter(i)) {
+      i += this.width(i);
+    }
     return i;
   }
   hasMoreTokens() {
@@ -87,7 +117,9 @@ export class $Tokens {
   nextToken(d: string = this.d) {
     this.d = d;
     const i = this.start(this.pos);
-    if (i >= this.s.length) throw new Error("NoSuchElementException");
+    if (i >= this.s.length) {
+      throw new Error("NoSuchElementException");
+    }
     this.pos = this.end(i);
     return this.s.substring(i, this.pos);
   }
@@ -96,25 +128,39 @@ export class $Tokens {
   }
   countTokens() {
     let n = 0;
-    for (let i = this.start(this.pos); i < this.s.length; i = this.start(this.end(i))) n++;
+    for (let i = this.start(this.pos); i < this.s.length; i = this.start(this.end(i))) {
+      n++;
+    }
     return n;
   }
+  get "[[java:java.util.StringTokenizer]]"(): boolean {
+    return true;
+  }
+  get "[[java:java.util.Enumeration]]"(): boolean {
+    return true;
+  }
 }
+
 export function $rxLiteral(s: string): string {
   let out = "";
   for (let i = 0; i < s.length; i++) {
     const c = s.charAt(i);
-    if ("\\^$.*+?()[]{}|".indexOf(c) >= 0) out += "\\";
+    if ("\\^$.*+?()[]{}|".indexOf(c) >= 0) {
+      out += "\\";
+    }
     out += c;
   }
   return out;
 }
+
 export function $rxQuote(s: string) {
   return "\\Q" + s.split("\\E").join("\\E\\\\E\\Q") + "\\E";
 }
+
 export function $rxReplacement(s: string) {
   return s.split("\\").join("\\\\").split("$").join("\\$");
 }
+
 export class $Pattern {
   source: string;
   flagsValue: number;
@@ -126,14 +172,17 @@ export class $Pattern {
     return "java.util.regex.Pattern";
   }
   constructor(s: string, f: number = 0) {
-    if (s === null) throw new Error("NullPointerException");
+    if (s === null) {
+      throw new Error("NullPointerException");
+    }
     this.source = s;
     this.flagsValue = f;
     this.opts = (f & 2 ? "i" : "") + (f & 8 ? "m" : "") + (f & 32 ? "s" : "");
     let out = "",
       inSet = false;
-    if (f & 16) out = $rxLiteral(s);
-    else
+    if (f & 16) {
+      out = $rxLiteral(s);
+    } else {
       for (let i = 0; i < s.length; i++) {
         const c = s.charAt(i);
         if (c === "\\") {
@@ -147,23 +196,31 @@ export class $Pattern {
           }
           continue;
         }
-        if (c === "[") inSet = true;
-        if (c === "]") inSet = false;
+        if (c === "[") {
+          inSet = true;
+        }
+        if (c === "]") {
+          inSet = false;
+        }
         if (!inSet && c === "(") {
-          if (s.charAt(i + 1) !== "?") this.count++;
-          else if (
+          if (s.charAt(i + 1) !== "?") {
+            this.count++;
+          } else if (
             s.substring(i + 1, i + 3) === "?<" &&
             s.charAt(i + 3) !== "=" &&
             s.charAt(i + 3) !== "!"
           ) {
             const j = s.indexOf(">", i + 3);
-            if (j < 0) throw new Error("PatternSyntaxException");
+            if (j < 0) {
+              throw new Error("PatternSyntaxException");
+            }
             this.names.set(s.substring(i + 3, j), ++this.count);
             i = j;
           }
         }
         out += c;
       }
+    }
     this.expr = out;
     new RegExp(out, this.opts);
   }
@@ -194,21 +251,36 @@ export class $Pattern {
       k = 1;
     const a: string[] = [];
     while ((limit <= 0 || k < limit) && m.find()) {
-      if (m.end() === 0) continue;
+      if (m.end() === 0) {
+        continue;
+      }
       a.push(s.substring(i, m.start()));
-      if (keep) a.push(m.group());
+      if (keep) {
+        a.push(m.group());
+      }
       i = m.end();
       k++;
     }
-    if (!i) return [s];
+    if (!i) {
+      return [s];
+    }
     a.push(s.substring(i));
-    if (!limit) while (a.length && a[a.length - 1] === "") a.pop();
+    if (!limit) {
+      while (a.length && a[a.length - 1] === "") {
+        a.pop();
+      }
+    }
     return a;
   }
+  get "[[java:java.util.regex.Pattern]]"(): boolean {
+    return true;
+  }
 }
+
 export function $rxMatches(p: string, s: string) {
   return new $Pattern(p).matcher(s).matches();
 }
+
 export class $Matcher {
   p: $Pattern;
   s: string;
@@ -244,7 +316,9 @@ export class $Matcher {
     return this;
   }
   region(a: number, b: number) {
-    if (a < 0 || b < a || b > this.s.length) throw new Error("IndexOutOfBoundsException");
+    if (a < 0 || b < a || b > this.s.length) {
+      throw new Error("IndexOutOfBoundsException");
+    }
     this.reset();
     this.lo = this.at = a;
     this.hi = b;
@@ -272,7 +346,9 @@ export class $Matcher {
   }
   run(i: number, mode: number) {
     this.hit = null;
-    if (i > this.hi) return false;
+    if (i > this.hi) {
+      return false;
+    }
     const expr =
       mode === 2
         ? "^(?:" + this.p.expr + ")$"
@@ -282,9 +358,13 @@ export class $Matcher {
     const r = new RegExp(expr, this.p.opts + "gd");
     const base = this.transparent || !this.anchor ? 0 : this.lo;
     r.lastIndex = i - base;
-    const m = r.exec(this.s.substring(base, this.transparent ? this.s.length : this.hi));
+    const m = r.exec(
+      this.s.substring(base, this.transparent ? this.s.length : this.hi)
+    );
     if (m === null || m.index + base + m[0].length > this.hi) {
-      if (mode === 0) this.at = this.hi + 1;
+      if (mode === 0) {
+        this.at = this.hi + 1;
+      }
       return false;
     }
     this.hit = m;
@@ -294,7 +374,9 @@ export class $Matcher {
   }
   find(i: number = -1) {
     if (i !== -1) {
-      if (i < 0 || i > this.s.length) throw new Error("IndexOutOfBoundsException");
+      if (i < 0 || i > this.s.length) {
+        throw new Error("IndexOutOfBoundsException");
+      }
       this.reset();
       this.at = i;
     }
@@ -313,15 +395,23 @@ export class $Matcher {
     return this.p.count;
   }
   group(i: any = 0): any {
-    if (this.hit === null) throw new Error("IllegalStateException");
+    if (this.hit === null) {
+      throw new Error("IllegalStateException");
+    }
     const n = typeof i === "string" ? this.p.names.get(i) : i;
-    if (n === undefined || n < 0 || n > this.p.count) throw new Error("IndexOutOfBoundsException");
+    if (n === undefined || n < 0 || n > this.p.count) {
+      throw new Error("IndexOutOfBoundsException");
+    }
     return this.hit[n] === undefined ? null : this.hit[n];
   }
   position(i: any, k: number): number {
-    if (this.group(i) === null) return -1;
+    if (this.group(i) === null) {
+      return -1;
+    }
     const n = typeof i === "string" ? this.p.names.get(i) : i;
-    if (n === 0) return this.index + (k ? this.hit[0].length : 0);
+    if (n === 0) {
+      return this.index + (k ? this.hit[0].length : 0);
+    }
     return this.index - this.hit.index + this.hit.indices[n][k];
   }
   start(i: any = 0) {
@@ -362,28 +452,37 @@ export class $Matcher {
     for (let i = 0; i < s.length; i++) {
       const c = s.charAt(i);
       if (c === "\\") {
-        if (++i >= s.length) throw new Error("IllegalArgumentException");
+        if (++i >= s.length) {
+          throw new Error("IllegalArgumentException");
+        }
         out += s.charAt(i);
       } else if (c === "$") {
         let k: any;
         if (s.charAt(i + 1) === "{") {
           const j = s.indexOf("}", i + 2);
-          if (j < 0) throw new Error("IllegalArgumentException");
+          if (j < 0) {
+            throw new Error("IllegalArgumentException");
+          }
           k = s.substring(i + 2, j);
           i = j;
         } else {
           k = Number(s.charAt(++i));
-          if (!(k >= 0 && k <= 9) || i >= s.length) throw new Error("IllegalArgumentException");
+          if (!(k >= 0 && k <= 9) || i >= s.length) {
+            throw new Error("IllegalArgumentException");
+          }
           while (
             i + 1 < s.length &&
             s.charAt(i + 1) >= "0" &&
             s.charAt(i + 1) <= "9" &&
             k * 10 + Number(s.charAt(i + 1)) <= this.p.count
-          )
+          ) {
             k = k * 10 + Number(s.charAt(++i));
+          }
         }
         out += this.group(k) || "";
-      } else out += c;
+      } else {
+        out += c;
+      }
     }
     return out;
   }
@@ -407,9 +506,17 @@ export class $Matcher {
     while (this.find()) {
       out += this.s.substring(this.last, this.start()) + this.expand(v);
       this.last = this.end();
-      if (once) break;
+      if (once) {
+        break;
+      }
     }
     return out + this.s.substring(this.last);
+  }
+  get "[[java:java.util.regex.Matcher]]"(): boolean {
+    return true;
+  }
+  get "[[java:java.util.regex.MatchResult]]"(): boolean {
+    return true;
   }
 }
 export class $Scanner {
@@ -426,7 +533,9 @@ export class $Scanner {
     return "java.util.Scanner";
   }
   constructor(s: any, encoding: any = "UTF-8") {
-    if (s === null) throw new Error("NullPointerException");
+    if (s === null) {
+      throw new Error("NullPointerException");
+    }
     if (typeof s === "string") {
       this.text = s;
     } else {
@@ -434,26 +543,38 @@ export class $Scanner {
       const bytes: number[] = [];
       for (;;) {
         const c = this.source.read();
-        if (c < 0) break;
-        if (this.source.chars) this.text += String.fromCharCode(c);
-        else bytes.push(c);
+        if (c < 0) {
+          break;
+        }
+        if (this.source.chars) {
+          this.text += String.fromCharCode(c);
+        } else {
+          bytes.push(c);
+        }
       }
-      if (!this.source.chars)
+      if (!this.source.chars) {
         this.text = $decodeString(bytes, 0, bytes.length, $stringEncoding(encoding));
+      }
     }
   }
   ensure() {
-    if (this.closed) throw new Error("IllegalStateException");
+    if (this.closed) {
+      throw new Error("IllegalStateException");
+    }
   }
   close() {
-    if (!this.closed && this.source !== null) this.source.close();
+    if (!this.closed && this.source !== null) {
+      this.source.close();
+    }
     this.closed = true;
   }
   ioException() {
     return null;
   }
   useRadix(b: number) {
-    if (b < 2 || b > 36) throw new Error("IllegalArgumentException");
+    if (b < 2 || b > 36) {
+      throw new Error("IllegalArgumentException");
+    }
     this.base = b;
     return this;
   }
@@ -461,7 +582,9 @@ export class $Scanner {
     return this.base;
   }
   useLocale(l: any) {
-    if (l === null) throw new Error("NullPointerException");
+    if (l === null) {
+      throw new Error("NullPointerException");
+    }
     this.localeValue = l;
     return this;
   }
@@ -485,7 +608,9 @@ export class $Scanner {
     return this;
   }
   match() {
-    if (this.last === null) throw new Error("IllegalStateException");
+    if (this.last === null) {
+      throw new Error("IllegalStateException");
+    }
     return this.last;
   }
   peek(): any {
@@ -493,11 +618,17 @@ export class $Scanner {
     this.last = null;
     let start = this.pos;
     const m = this.delim.matcher(this.text);
-    if (m.find(start) && m.start() === start) start = m.end();
-    if (start >= this.text.length) return null;
+    if (m.find(start) && m.start() === start) {
+      start = m.end();
+    }
+    if (start >= this.text.length) {
+      return null;
+    }
     let end = this.text.length;
     if (m.find(start)) {
-      if (m.end() !== start || m.find()) end = m.start();
+      if (m.end() !== start || m.find()) {
+        end = m.start();
+      }
     }
     this.seenEnd = end;
     return this.text.substring(start, end);
@@ -508,23 +639,31 @@ export class $Scanner {
   }
   next(p: any = null): string {
     const s = this.peek();
-    if (s === null) throw new Error("NoSuchElementException");
+    if (s === null) {
+      throw new Error("NoSuchElementException");
+    }
     const m = (p === null ? new $Pattern("[\\s\\S]*") : this.pattern(p))
       .matcher(this.text)
       .region(this.seenEnd - s.length, this.seenEnd);
-    if (!m.matches()) throw new Error("InputMismatchException");
+    if (!m.matches()) {
+      throw new Error("InputMismatchException");
+    }
     this.pos = this.seenEnd;
     this.last = m.toMatchResult();
     return s;
   }
   tokens() {
     this.ensure();
-    return new $Pipeline("", "split", [new $ScanCursor(this, null)]).onClose(() => this.close());
+    return new $Pipeline("", "split", [new $ScanCursor(this, null)]).onClose(() =>
+      this.close()
+    );
   }
   findAll(p: any) {
     this.ensure();
     const m = this.pattern(p).matcher(this.text).region(this.pos, this.text.length);
-    return new $Pipeline("", "split", [new $ScanCursor(this, m)]).onClose(() => this.close());
+    return new $Pipeline("", "split", [new $ScanCursor(this, m)]).onClose(() =>
+      this.close()
+    );
   }
   hasNextLine() {
     this.ensure();
@@ -532,14 +671,24 @@ export class $Scanner {
   }
   lineEnd(): number {
     let i = this.pos;
-    while (i < this.text.length && "\n\r\u0085\u2028\u2029".indexOf(this.text.charAt(i)) < 0) i++;
+    while (
+      i < this.text.length &&
+      "\n\r\u0085\u2028\u2029".indexOf(this.text.charAt(i)) < 0
+    ) {
+      i++;
+    }
     return i;
   }
   nextLine(): string {
-    if (!this.hasNextLine()) throw new Error("NoSuchElementException");
+    if (!this.hasNextLine()) {
+      throw new Error("NoSuchElementException");
+    }
     const i = this.lineEnd();
     const s = this.text.substring(this.pos, i);
-    this.pos = i === this.text.length ? i : i + (this.text.substring(i, i + 2) === "\r\n" ? 2 : 1);
+    this.pos =
+      i === this.text.length
+        ? i
+        : i + (this.text.substring(i, i + 2) === "\r\n" ? 2 : 1);
     return s;
   }
   findInLine(p: any) {
@@ -549,10 +698,15 @@ export class $Scanner {
   }
   findWithinHorizon(p: any, h: number): any {
     this.ensure();
-    if (h < 0) throw new Error("IllegalArgumentException");
+    if (h < 0) {
+      throw new Error("IllegalArgumentException");
+    }
     const m = this.pattern(p)
       .matcher(this.text)
-      .region(this.pos, h ? Math.min(this.pos + h, this.text.length) : this.text.length);
+      .region(
+        this.pos,
+        h ? Math.min(this.pos + h, this.text.length) : this.text.length
+      );
     if (!m.find()) {
       this.last = null;
       return null;
@@ -564,7 +718,9 @@ export class $Scanner {
   skip(p: any) {
     this.ensure();
     const m = this.pattern(p).matcher(this.text).region(this.pos, this.text.length);
-    if (!m.lookingAt()) throw new Error("NoSuchElementException");
+    if (!m.lookingAt()) {
+      throw new Error("NoSuchElementException");
+    }
     this.pos = m.end();
     this.last = m.toMatchResult();
     return this;
@@ -574,48 +730,76 @@ export class $Scanner {
     return s !== null && (s.toLowerCase() === "true" || s.toLowerCase() === "false");
   }
   nextBoolean() {
-    if (!this.hasNextBoolean()) this.mismatch();
+    if (!this.hasNextBoolean()) {
+      this.mismatch();
+    }
     return this.next().toLowerCase() === "true";
   }
   mismatch() {
-    throw new Error(this.peek() === null ? "NoSuchElementException" : "InputMismatchException");
+    throw new Error(
+      this.peek() === null ? "NoSuchElementException" : "InputMismatchException"
+    );
   }
   numberText(): any {
     let s = this.peek();
-    if (s === null) return null;
+    if (s === null) {
+      return null;
+    }
     const l = this.localeValue === null ? "en" : this.localeValue.getLanguage();
     const comma = l === "de" || l === "it" || l === "fr";
     const group = comma ? (l === "fr" ? "\u202f" : ".") : ",";
     const decimal = comma ? "," : ".";
     if (s.indexOf(group) >= 0) {
       const a = s.split(decimal)[0].split(group);
-      if (!a[0].length || a[0].length > 3 + (s.startsWith("-") || s.startsWith("+") ? 1 : 0))
+      if (
+        !a[0].length ||
+        a[0].length > 3 + (s.startsWith("-") || s.startsWith("+") ? 1 : 0)
+      ) {
         return null;
-      for (let i = 1; i < a.length; i++) if (a[i].length !== 3) return null;
+      }
+      for (let i = 1; i < a.length; i++) {
+        if (a[i].length !== 3) {
+          return null;
+        }
+      }
       s = s.split(group).join("");
     }
     return comma ? s.split(",").join(".") : s;
   }
   integer(b: number, bits: number): any {
-    if (b < 2 || b > 36) throw new Error("IllegalArgumentException");
+    if (b < 2 || b > 36) {
+      throw new Error("IllegalArgumentException");
+    }
     const s = this.numberText();
-    if (s === null) return null;
+    if (s === null) {
+      return null;
+    }
     const neg = s.charAt(0) === "-";
     let i = neg || s.charAt(0) === "+" ? 1 : 0;
-    if (i >= s.length) return null;
+    if (i >= s.length) {
+      return null;
+    }
     let v = 0;
     for (; i < s.length; i++) {
-      const d = "0123456789abcdefghijklmnopqrstuvwxyz".indexOf(s.charAt(i).toLowerCase());
-      if (d < 0 || d >= b) return null;
+      const d = "0123456789abcdefghijklmnopqrstuvwxyz".indexOf(
+        s.charAt(i).toLowerCase()
+      );
+      if (d < 0 || d >= b) {
+        return null;
+      }
       v = v * b + d;
     }
     const limit = bits === 64 ? 9007199254740992 : Math.pow(2, bits - 1);
-    if (v >= limit + (neg ? 1 : 0)) return null;
+    if (v >= limit + (neg ? 1 : 0)) {
+      return null;
+    }
     return neg ? -v : v;
   }
   readInt(b: number, bits: number): number {
     const v = this.integer(b, bits);
-    if (v === null) this.mismatch();
+    if (v === null) {
+      this.mismatch();
+    }
     this.next();
     return v;
   }
@@ -651,13 +835,27 @@ export class $Scanner {
     return this.hasNextDouble();
   }
   nextDouble(): number {
-    if (!this.hasNextDouble()) this.mismatch();
+    if (!this.hasNextDouble()) {
+      this.mismatch();
+    }
     const v = Number(this.numberText());
     this.next();
     return v;
   }
   nextFloat() {
     return Math.fround(this.nextDouble());
+  }
+  get "[[java:java.util.Scanner]]"(): boolean {
+    return true;
+  }
+  get "[[java:java.util.Iterator]]"(): boolean {
+    return true;
+  }
+  get "[[java:java.io.Closeable]]"(): boolean {
+    return true;
+  }
+  get "[[java:java.lang.AutoCloseable]]"(): boolean {
+    return true;
   }
 }
 export class $ScanCursor {
@@ -670,13 +868,19 @@ export class $ScanCursor {
   }
   advance(): boolean {
     if (this.matcher === null) {
-      if (!this.input.hasNext()) return false;
+      if (!this.input.hasNext()) {
+        return false;
+      }
       this.current = this.input.next();
       return true;
     }
-    if (!this.matcher.find()) return false;
+    if (!this.matcher.find()) {
+      return false;
+    }
     this.current = this.matcher.toMatchResult();
-    if (this.input !== null) this.input.pos = this.matcher.end();
+    if (this.input !== null) {
+      this.input.pos = this.matcher.end();
+    }
     return true;
   }
 }

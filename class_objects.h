@@ -3,6 +3,8 @@
  * library/java/lang/ClassTable.java holds this code for all files of a program. */
 static const char class_support[] =
     "export class $JavaClass { "
+    "get $javaName():string{return 'java.lang.Class';} "
+    "get '[[java:java.lang.Class]]'():boolean{return true;} "
     /* SDK callback contracts use this nominal type for Class<?> filters. */
     "  $java_lang_Class!:never; "
     "  name: string; component: $JavaClass | null; accepts: (v: unknown) => boolean; "
@@ -124,7 +126,8 @@ static const char class_support[] =
     "    if (this.name === 'java.lang.Object') return true; "
     "    if (this.component && t.component) return "
     "this.component.isAssignableFrom(t.component); "
-    "    if (t.component) return false; "
+    "    if (t.component) return this.name === 'java.lang.Cloneable' || "
+    "this.name === 'java.io.Serializable'; "
     "    if (!t.parents) throw new Error('Missing supertypes of ' + t.name); "
     "    return t.parents.indexOf(this.name) >= 0; "
     "  } "
@@ -646,6 +649,55 @@ static const char *parent_names(Java *j, const char *kind, const char *names,
   return names;
 }
 
+/* NAMES with every supertype of SDK, a class of the JDK, that is not in them yet. */
+static const char *sdk_parents(Java *j, const SdkType *sdk, const char *names,
+                               unsigned depth) {
+  for (const char *at = sdk ? sdk->parents : NULL; at && *at && depth < 60;) {
+    size_t n = strcspn(at, ",");
+    const SdkType *parent = n ? sdk_type_info(j, piece(j, at, n)) : NULL;
+    at += n + (at[n] == ',');
+    if (!parent) {
+      continue;
+    }
+    const char *name = format(j, "'%s',", parent->binary);
+    if (!strstr(names, name)) {
+      names = format(j, "%s%s", names, name);
+    }
+    names = sdk_parents(j, parent, names, depth + 1);
+  }
+  return names;
+}
+
+/* Those of the class KIND of a source, and of the classes of the JDK among them. */
+static const char *all_parents(Java *j, const char *kind) {
+  const char *names = parent_names(j, kind, "", 0);
+  const char *all = sdk_parents(j, described_class(j, binary_name(j, kind)), names, 0);
+  for (const char *at = names; *at; at += strcspn(at, ",") + 1) {
+    const char *name = piece(j, at + 1, strcspn(at, ",") - 2);
+    all = sdk_parents(j, described_class(j, name), all, 0);
+  }
+  return all;
+}
+
+/* The same for a class of the JDK, and its superclass. */
+static int describe_parents(Java *j, Name *item) {
+  const SdkType *sdk =
+      strchr(item->name, '[') ? NULL : described_class(j, binary_name(j, item->name));
+  if (!sdk || !sdk->parents) {
+    return 0;
+  }
+  write_word(
+      j, format(j, "%s.parents = [%s];", record(j, item), sdk_parents(j, sdk, "", 0)));
+  size_t n = strcspn(sdk->parents, ",");
+  if (n) {
+    const char *base = piece(j, sdk->parents, n);
+    class_object(j, base);
+    write_word(j,
+               format(j, "%s.parent = '%s';", record(j, item), binary_name(j, base)));
+  }
+  return 1;
+}
+
 /* The name of KIND without type arguments; a type variable is its bound. */
 static const char *erased_name(Java *j, const Name *variables, const Name *more,
                                const char *kind) {
@@ -820,23 +872,29 @@ static void collection_objects(Java *j) {
 /* What a library needs to create an object of this class and to fill its fields. */
 static void reflect_class(Java *j, Name *item) {
   Name *class = strchr(item->name, '[') ? NULL : class_of(j, item->name);
+  int asks_parents = asks(j, "getSuperclass") || asks(j, "isAssignableFrom");
   if (!class) {
+    if (asks_parents) {
+      describe_parents(j, item);
+    }
     return;
   }
-  int members = reflects(j) && !class->prefix && !class->is_local &&
-                !(class->home && !own_module(j, class));
+  /* The frontend describes some classes of the JDK itself, without a source. */
+  int written =
+      class->home ? own_module(j, class) : lookup(j->units, class->name) != NULL;
+  int members = reflects(j) && !class->prefix && !class->is_local && written;
   if (members) {
     reflect_members(j, item, class);
   }
   int extends = !class->prefix && class->base && j->libraries->classes;
   int collection = class->is_interface && keeps_json(j) &&
                    !strncmp(binary_name(j, class->name), "java.util.", 10);
-  if (members || extends || collection || asks(j, "getSuperclass") ||
-      asks(j, "isAssignableFrom")) {
+  if ((members || extends || collection || asks_parents) &&
+      !describe_parents(j, item)) {
     const char *base = class->base ? seen_kind(j, class, class->base) : "Object";
     base = class->is_interface ? NULL : piece(j, base, strcspn(base, "<"));
     write_word(j, format(j, "%s.parents = [%s];", record(j, item),
-                         parent_names(j, item->name, "", 0)));
+                         all_parents(j, item->name)));
     if (base) {
       class_object(j, base);
       write_word(j,
@@ -864,8 +922,8 @@ static void reflect_class(Java *j, Name *item) {
     return;
   }
   const char *value = class->name;
-  if (!class->home && !lookup(j->units, value)) {
-    return; /* A class of the JDK that the frontend describes itself. */
+  if (!class->home && !written) {
+    return;
   }
   if (class->is_enum) {
     write_word(j,
@@ -1097,6 +1155,20 @@ static void inspect_selectors(Java *j) {
     }
     lex_next(&scan);
   }
+}
+
+/* The enumeration of the constant written since START, which can have a class of its
+ * own inside that. */
+static const char *declaring_class(Java *j, size_t start) {
+  expect(j, "(");
+  expect(j, ")");
+  class_object(j, "String");
+  wrap(j, start,
+       "((c: $JavaClass) => { const at = c.name.lastIndexOf('$') + 1, code = at ? "
+       "c.name.charCodeAt(at) : 0; return code >= 48 && code < 58 ? "
+       "$knownClass(c.name.substring(0, at - 1)) : c; })($getClass(",
+       "))");
+  return "Class";
 }
 
 /* The class of the value written since START. With FIXED its type alone tells it, as
