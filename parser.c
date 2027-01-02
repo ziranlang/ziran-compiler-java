@@ -73,6 +73,7 @@ typedef struct Name {
   struct Name *arities;
   int lazy, steps;
   int is_constant, written, started, late_count; /* See late_statics.h. */
+  int acts;                                      /* See class_start.h. */
   struct Name *late_names;
   struct Name *components, *permitted, *nested, *outer, *captures;
   struct Name *inner; /* Its classes, known before their own bodies are read. */
@@ -6661,6 +6662,7 @@ static void block_statement(Java *j) {
 
 #include "start_order.h"
 #include "late_statics.h"
+#include "class_start.h"
 #include "constructors.h"
 #include "default_methods.h"
 #include "exceptions.h"
@@ -6923,6 +6925,7 @@ static void field_names(Java *j, Java *scan, const char *kind, const char *name,
         (numeric_rank(j->members->type) || !strcmp(j->members->type, "boolean") ||
          !strcmp(j->members->type, "char") || !strcmp(j->members->type, "String"));
     skip_initializer(scan);
+    j->members->is_constant &= constant_value(j, value, scan->l.token.start);
     (is_static ? static_uses : startup_calls)(j, value, scan->l.token.start);
     if (!take(scan, ",")) {
       break;
@@ -6938,6 +6941,7 @@ static void class_names(Java *j) {
   if (!class->inner) {
     inner_names(j, j->l, class, j->owner, 1);
   }
+  class->lazy |= class_waits(j);
   Java scan = *j;
   scan.normalized = NULL;
   scan.buffer = NULL;
@@ -7175,7 +7179,7 @@ static void field(Java *j, const char *kind, const char *name, const Name *decla
     write_word(j, "; }");
     return;
   }
-  int delay = is_static && j->descriptor->lazy && !declared->is_final;
+  int delay = is_static && j->descriptor->lazy && !declared->is_constant;
   size_t end = is_static && !delay ? value_end(j) : 0;
   int late = end && starts_after_classes(j, end);
   if (delay) {
@@ -7998,12 +8002,16 @@ static void class_declaration(Java *j, Name *nested, int local, const char *anon
     open_methods(j);
   }
   if (j->descriptor->lazy) {
-    write_word(j, format(j,
-                         "static $start(): typeof %s { %s.$initialize(); return %s; } "
-                         "static $state = 0; static $initialize(): void { if "
-                         "(%s.$state === 3) throw new Error('NoClassDefFoundError'); "
-                         "if (%s.$state === 0) { %s.$state = 1; try {",
-                         j->owner, j->owner, j->owner, j->owner, j->owner, j->owner));
+    write_word(j,
+               format(j,
+                      "static $start(): typeof %s { %s.$initialize(); return %s; } "
+                      "static $state = 0; static $initialize(): void { if "
+                      "(%s.$state === 3) throw new $JavaThrowable("
+                      "'java.lang.NoClassDefFoundError', 'Could not initialize class "
+                      "%s', null, false); "
+                      "if (%s.$state === 0) { %s.$state = 1; try {",
+                      j->owner, j->owner, j->owner, j->owner, binary_name(j, j->owner),
+                      j->owner, j->owner));
     Name *first = source_base_class(j, j->descriptor);
     if (first && first->lazy) {
       write_word(j, format(j, "%s.$initialize();",
@@ -8012,8 +8020,11 @@ static void class_declaration(Java *j, Name *nested, int local, const char *anon
     for (int i = 0; i < j->descriptor->steps; i++) {
       write_word(j, format(j, "%s.$step%d();", j->owner, i));
     }
-    write_word(j, format(j, "%s.$state = 2; } catch(e) { %s.$state = 3; throw e; } } }",
-                         j->owner, j->owner));
+    write_word(j, format(j,
+                         "%s.$state = 2; } catch($e: any) { %s.$state = 3; $e = "
+                         "$caught($e); throw %s ? $e : new $DetailError("
+                         "'java.lang.ExceptionInInitializerError', $e); } } }",
+                         j->owner, j->owner, error_test(j, "$e", "Error")));
   }
   write_word(j, "}");
   Lexer end = j->l;

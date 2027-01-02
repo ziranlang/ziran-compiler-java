@@ -221,6 +221,7 @@ static void skip_balanced(Java *j, const char *open, const char *close) {
 }
 
 static int constants_start_late(Java *j);
+static int constants_wait(Java *j);
 static size_t value_end(Java *j);
 static void late_start(Java *j, const char *name, size_t end);
 
@@ -231,7 +232,8 @@ static void enum_constants(Java *j) {
   Name *constants = NULL, **tail = &constants;
   const Name *unit = lookup(j->units, j->owner);
   int constructed = unit && unit->constructors,
-      late = j->normalized && constants_start_late(j);
+      delay = j->normalized && constants_wait(j),
+      late = j->normalized && !delay && constants_start_late(j);
   while (j->l.token.kind == TOK_NAME || token_is(&j->l, "@")) {
     Name *annotations = NULL, **last = &annotations;
     while (token_is(&j->l, "@")) {
@@ -252,9 +254,13 @@ static void enum_constants(Java *j) {
         skip_body(j);
       }
     } else {
-      if (late) {
+      if (late || delay) {
         write_word(j, format(j, "static %s: %s = null as any;", key, j->owner));
-        late_start(j, key, value_end(j));
+        if (late) {
+          late_start(j, key, value_end(j));
+        } else {
+          write_word(j, format(j, "static $step%d() {", j->descriptor->steps++));
+        }
         write_word(j, format(j, "%s.%s =", j->owner, key));
       } else {
         write_word(j, format(j, "static %s =", key));
@@ -281,7 +287,8 @@ static void enum_constants(Java *j) {
       } else {
         wrap(j, at, format(j, "new %s", j->owner), "");
       }
-      write_word(j, format(j, late ? ", %u, '%s'); }" : ", %u, '%s');", ordinal, key));
+      write_word(j, format(j, late || delay ? ", %u, '%s'); }" : ", %u, '%s');",
+                           ordinal, key));
     }
     ordinal++;
     if (!take(j, ",")) {
@@ -309,7 +316,8 @@ static void enum_constants(Java *j) {
                     "null'); throw new Error('IllegalArgumentException: No enum "
                     "constant %s.' + name); }",
                     j->owner, j->owner, j->owner, canonical_name(j, j->owner)));
-  write_word(j, format(j, "static values(): %s[] { return $javaArray(%s, [", j->owner,
+  write_word(j, format(j, "static values(): %s[] { %s return $javaArray(%s, [",
+                       j->owner, delay ? format(j, "%s.$initialize();", j->owner) : "",
                        class_object(j, format(j, "%s[]", j->owner))));
   for (Name *n = constants; n; n = n->next) {
     write_word(j, format(j, "%s.%s,", j->owner, n->name));
