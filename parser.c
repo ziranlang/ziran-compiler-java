@@ -2869,6 +2869,25 @@ static int literal_text(Java *j, size_t start) {
   return start < j->length && j->buffer[start] == '"';
 }
 
+/* Whether the text from START to END is a zero, and where the text after it starts. */
+static int zero_text(Java *j, size_t start, size_t end) {
+  const char *text = trimmed(j, start, end);
+  text += *text == '-';
+  return *text && strchr(text, '0') && !text[strspn(text, "0. ")];
+}
+
+/* Writes the division of two zeros, which starts at START, as the one NaN of Java. The
+   sign of a computed one depends on the processor. */
+static int constant_nan(Java *j, size_t start, size_t operator_at, const char *op) {
+  if (strcmp(op, "/") || !zero_text(j, start, operator_at) ||
+      !zero_text(j, operator_at + 2, j->length)) {
+    return 0;
+  }
+  j->length = start;
+  write_word(j, "NaN");
+  return 1;
+}
+
 static const char *operation(Java *j, int minimum) {
   int bounded;
   return operation_with_range(j, minimum, &bounded);
@@ -5647,11 +5666,19 @@ static int compound_assignment(Java *j, size_t start, const char *kind,
   }
   int integer = integral(given) || !strcmp(given, "long"),
       big = (wide || !strcmp(given, "long")) && big_longs(j);
+  int rounds = !strcmp(given, "float") && (narrow || !strcmp(kind, "long"));
+  if (big && !integer) {
+    operator_at += long_part_double(j, result, operator_at);
+  }
+  if (rounds) {
+    j->numeric |= 1;
+    float_part(j, result, operator_at, kind);
+    wrap(j, result, "$javaF32(", ")");
+  }
   if (big && narrow) {
     long_operation(j, result, operator_at, simple, "long", given);
     convert(j, result, kind, "long");
   } else if (big && !integer) {
-    long_part_double(j, result, operator_at);
     wrap(j, result, "$toLong(", ")");
     j->longs = 1;
   } else if (narrow && integer) {
@@ -5671,6 +5698,9 @@ static int compound_assignment(Java *j, size_t start, const char *kind,
   } else {
     if (big) {
       wrap(j, value, "Number(", ")");
+    }
+    if (single) {
+      float_part(j, value, j->length, given);
     }
     convert(j, result, kind, "double");
   }
@@ -5799,6 +5829,15 @@ static const char *operation_with_range(Java *j, int minimum, int *bounded) {
         rhs += added;
       }
     }
+    if (level >= 9 && level != 11) {
+      if (!strcmp(left, "float")) {
+        float_part(j, rhs, j->length, right);
+      } else if (!strcmp(right, "float")) {
+        size_t added = float_part(j, start, operator_at, left);
+        operator_at += added;
+        rhs += added;
+      }
+    }
     if (level == 2) {
       if (!strcmp(op, "=")) {
         convert(j, rhs, left,
@@ -5863,10 +5902,13 @@ static const char *operation_with_range(Java *j, int minimum, int *bounded) {
       left = "long";
     } else if (*left && *right &&
                (!strcmp(left, "double") || !strcmp(right, "double"))) {
+      constant_nan(j, start, operator_at, op);
       left = "double";
     } else if (*left && *right && (!strcmp(left, "float") || !strcmp(right, "float"))) {
-      j->numeric |= 1;
-      wrap(j, start, "$javaF32(", ")");
+      if (!constant_nan(j, start, operator_at, op)) {
+        j->numeric |= 1;
+        wrap(j, start, "$javaF32(", ")");
+      }
       left = "float";
     } else {
       left = "";
@@ -8429,9 +8471,10 @@ static Node *java_parse(Frontend *frontend, Source *source, const char **files,
     if (!root || !*root) {
       error(&j, "numeric conversions require the compiler root");
     }
-    const char *names[] = {"java_f32 as $javaF32", "java_i32 as $javaI32",
-                           "java_mul32 as $javaMul32"};
-    for (unsigned i = 0; i < 3; i++) {
+    const char *names[] = {
+        "java_f32 as $javaF32", "java_i32 as $javaI32", "java_mul32 as $javaMul32",
+        "java_float_bits as $floatRawBits", "java_bits_float as $bitsFloat"};
+    for (unsigned i = 0; i < sizeof names / sizeof *names; i++) {
       if (j.numeric & (1u << i)) {
         wrap(&j, 0,
              format(&j,

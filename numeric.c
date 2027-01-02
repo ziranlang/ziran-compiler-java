@@ -30,3 +30,21 @@ double java_mul32(double left, double right) {
   uint32_t product = a * b;
   return product <= 2147483647u ? (double)product : (double)product - 4294967296.0;
 }
+
+typedef union {
+  float value;
+  int32_t word;
+} FloatWord;
+
+/* The bits of a float, and the float of these bits. */
+double java_float_bits(double value) {
+  FloatWord both;
+  both.value = (float)value;
+  return both.word;
+}
+
+double java_bits_float(double word) {
+  FloatWord both;
+  both.word = (int32_t)word;
+  return both.value;
+}

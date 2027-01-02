@@ -324,6 +324,31 @@ static size_t long_part_double(Java *j, size_t start, size_t end) {
   return strlen("Number()");
 }
 
+/* Makes the int or long written from START to END a float, as an operation with a float
+ * does before it calculates. Returns how much text it added. Values of smaller kinds
+ * and short constants are the same as a float. */
+static size_t float_part(Java *j, size_t start, size_t end, const char *kind) {
+  size_t first = start, digits = 0;
+  while (first < end && j->buffer[first] == ' ') {
+    first++;
+  }
+  while (first + digits < end && strchr("0123456789", j->buffer[first + digits])) {
+    digits++;
+  }
+  size_t rest = first + digits;
+  while (rest < end && j->buffer[rest] == ' ') {
+    rest++;
+  }
+  if ((strcmp(kind, "int") && strcmp(kind, "long")) ||
+      (digits && digits < 8 && rest == end)) {
+    return 0;
+  }
+  j->numeric |= 1;
+  wrap(j, end, ")", "");
+  wrap(j, start, "$javaF32(", "");
+  return strlen("$javaF32()");
+}
+
 /* Rewrites LEFT op RIGHT, whose operator is at MIDDLE. Returns whether it did. */
 static int long_operation(Java *j, size_t start, size_t middle, const char *op,
                           const char *left, const char *right) {

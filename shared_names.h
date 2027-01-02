@@ -11,6 +11,7 @@ static const char *const shared_files[] = {
     "frontends/java/runtime/functions",
     "frontends/java/runtime/libraries",
     "frontends/java/runtime/locales",
+    "frontends/java/runtime/math",
     "frontends/java/runtime/objects",
     "frontends/java/runtime/scanner",
     "frontends/java/runtime/streams",

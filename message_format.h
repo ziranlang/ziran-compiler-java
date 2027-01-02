@@ -25,12 +25,10 @@ static const char *message_format_call(Java *j) {
     arguments(j);
     return "String";
   }
-  j->math_calls = 1;
-  j->numeric |= 3;
   write_word(
       j, !strcmp(name, "previousDouble")
-             ? "((x:number)=>$nextJava(x,-Infinity,64))"
-             : "((x:number,up:boolean=true)=>$nextJava(x,up?Infinity:-Infinity,64))");
+             ? "((x:number)=>$mathNext(x,-Infinity,64))"
+             : "((x:number,up:boolean=true)=>$mathNext(x,up?Infinity:-Infinity,64))");
   arguments(j);
   return "double";
 }

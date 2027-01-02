@@ -40,9 +40,22 @@ static const char *java_bit_call(Java *j) {
     while (j->l.token.start < look.token.start) {
       next(j);
     }
-    j->math_calls = 1;
-    j->numeric |= 3;
-    write_word(j, format(j, "$javaBits('%s',%s,", op, f ? "true" : "false"));
+    int hex = !strcmp(kind, "String");
+    const char *function = hex                               ? "$mathHex("
+                           : !strcmp(op, "floatToIntBits")   ? "$floatBits("
+                           : !strcmp(op, "floatToFloat16")   ? "$halfBits("
+                           : !strcmp(op, "float16ToFloat")   ? "$halfFloat("
+                           : !strcmp(op, "longBitsToDouble") ? "$bitsDouble("
+                                                             : "$doubleBits(";
+    if (!strcmp(op, "floatToRawIntBits")) {
+      j->numeric |= 8;
+      function = "$floatRawBits(";
+    } else if (!strcmp(op, "intBitsToFloat")) {
+      j->numeric |= 16;
+      function = "$bitsFloat(";
+    }
+    j->math_calls |= !strcmp(kind, "long") || !strcmp(op, "longBitsToDouble");
+    write_word(j, function);
     expect(j, "(");
     expression(j, !strcmp(op, "longBitsToDouble") ? "long"
                   : !strcmp(op, "intBitsToFloat") ? "int"
@@ -50,10 +63,76 @@ static const char *java_bit_call(Java *j) {
                   : f                             ? "float"
                                                   : "double");
     expect(j, ")");
-    write_word(j, ")");
+    write_word(j, hex                               ? f ? ",32)" : ",64)"
+                  : !strcmp(op, "doubleToLongBits") ? ",false)"
+                  : !strcmp(kind, "long")           ? ",true)"
+                                                    : ")");
     return kind;
   }
   return NULL;
+}
+
+/* Writes METHOD before the arguments from AT on. BITS tells a float from a double. */
+static void write_math(Java *j, size_t at, const char *method, const char *kind,
+                       const char *bits) {
+  /* What surrounds the arguments. A capital B stands for the bits. */
+  static const struct {
+    const char *name, *before, *after;
+  } forms[] = {
+      {"absExact", "$mathAbsExact(", ")"},
+      {"incrementExact", "$mathAddExact(1,", ")"},
+      {"decrementExact", "$mathAddExact(-1,", ")"},
+      {"negateExact", "$mathSubtractExact(0,", ")"},
+      {"addExact", "$mathAddExact(", ")"},
+      {"subtractExact", "$mathSubtractExact(", ")"},
+      {"multiplyExact", "$mathMultiplyExact(", ")"},
+      {"divideExact", "$mathDivideExact(", ")"},
+      {"floorDiv", "$mathFloorDiv(", ")"},
+      {"floorMod", "$mathFloorMod(", ")"},
+      {"ceilDiv", "$mathCeilDiv(", ")"},
+      {"ceilMod", "$mathCeilMod(", ")"},
+      {"floorDivExact", "$mathFloorDivExact(", ")"},
+      {"ceilDivExact", "$mathCeilDivExact(", ")"},
+      {"toIntExact", "$mathChecked(", ")"},
+      {"rint", "$mathRint(", ")"},
+      {"toDegrees", "((", ") * 57.29577951308232)"},
+      {"toRadians", "((", ") * 0.017453292519943295)"},
+      {"IEEEremainder", "$mathRemainder(", ")"},
+      {"signum", "Math.sign(", ")"},
+      {"copySign", "$mathCopySign(", ")"},
+      {"scalb", "$mathScalb(", ")"},
+      {"getExponent", "$mathExponent(", ",B)"},
+      {"ulp", "$mathUlp(", ",B)"},
+      {"nextUp", "$mathNext(", ",Infinity,B)"},
+      {"nextDown", "$mathNext(", ",-Infinity,B)"},
+      {"nextAfter", "$mathNext(", ",B)"},
+  };
+
+  const char *before = format(j, "Math.%s(", method), *after = ")";
+  int whole = !strcmp(kind, "int");
+  if (!strcmp(method, "abs") && whole) {
+    before = "(Math.abs(";
+    after = ") | 0)";
+  } else if (!strcmp(method, "clamp")) {
+    before = whole ? "$mathClamp(" : "$mathClampReal(";
+    after = whole ? ")" : ",B)";
+  } else if (!strcmp(method, "round")) {
+    before = whole          ? "$mathRound("
+             : big_longs(j) ? "$toLong(Math.round("
+                            : "$mathRoundLong(";
+    after = !whole && big_longs(j) ? "))" : ")";
+    j->longs |= !whole;
+  }
+  for (size_t i = 0; i < sizeof forms / sizeof *forms; i++) {
+    if (!strcmp(method, forms[i].name)) {
+      before = forms[i].before;
+      after = forms[i].after;
+    }
+  }
+  const char *mark = strchr(after, 'B');
+  wrap(j, at, before,
+       mark ? format(j, "%.*s%s%s", (int)(mark - after), after, bits, mark + 1)
+            : after);
 }
 
 /* Numeric overloads are selected from the promoted Java operands. Keep each
@@ -157,7 +236,7 @@ static const char *java_math_call(Java *j) {
   expect(j, "(");
   size_t at = j->length;
   size_t starts[3] = {0}, ends[3] = {0};
-  int single = 0, wide = 0, longs = 0;
+  int single = 0, wide = 0, longs = 0, rounds = 0;
   for (int k = 0; k < calls[i].arity; k++) {
     if (k) {
       expect(j, ",");
@@ -187,6 +266,7 @@ static const char *java_math_call(Java *j) {
         !k && strcmp(method, "copySign")) {
       wrap(j, argument, "$javaF32(", ")");
     }
+    rounds |= integral(type) || !strcmp(type, "long");
     if (k == 0 || strcmp(method, "nextAfter")) {
       wide |= !strcmp(type, "double");
       single |= !strcmp(type, "float");
@@ -235,19 +315,13 @@ static const char *java_math_call(Java *j) {
    * float. For nextAfter only the starting value selects the overload. */
   int f = !wide && (single || result == 'f' || result == 'e' || result == 'r');
   const char *kind = result == 'i' || result == 'e' || (result == 'n' && !fp) ? "int"
-                     : result == 'r' && !f                                    ? "number"
+                     : result == 'r' && !f                                    ? "long"
                      : result == 'r'                                          ? "int"
                      : result == 'd' || !f                                    ? "double"
                                                                               : "float";
-  j->math_calls = 1;
-  j->numeric |= 3;
-  wrap(j, at,
-       format(j, "$javaMath('%s',%d,", method,
-              f                                       ? 32
-              : !strcmp(kind, "int") && result != 'e' ? 0
-                                                      : 64),
-       ")");
-  if (!strcmp(kind, "float")) {
+  write_math(j, at, method, kind, f ? "32" : "64");
+  if (f && !strcmp(kind, "float") && (rounds || !strcmp(method, "scalb"))) {
+    j->numeric |= 1;
     wrap(j, at, "$javaF32(", ")");
   }
   return kind;
@@ -286,103 +360,9 @@ static const char math_support[] =
     "adjust=op.startsWith('ceil')?((a<0n)===(b<0n)?1n:0n):((a<0n)!==(b<0n)?-1n:0n); "
     " return $exactLong(op.endsWith('Mod')?r-adjust*b:q+adjust); "
     "} "
-    "function $javaBits(op:string,single:boolean,x:any):any{ "
-    " const d=new DataView(new ArrayBuffer(8)); "
-    " if(op==='float16ToFloat'){d.setInt16(0,x);return d.getFloat16(0);} "
-    " if(op==='floatToFloat16'){d.setFloat16(0,$javaF32(x));return d.getInt16(0);} "
-    " if(op==='intBitsToFloat'){d.setInt32(0,x);return d.getFloat32(0);} "
-    " if(op==='longBitsToDouble'){d.setBigInt64(0,BigInt($longFrom(x)));"
-    "return d.getFloat64(0);} "
-    " if(single)d.setFloat32(0,x);else d.setFloat64(0,x); "
-    " if(op==='toHexString'){ "
-    " if(single)x=d.getFloat32(0);if(x!==x)return 'NaN';const "
-    "sign=x<0||x===0&&1/x<0?'-':'';if(!Number.isFinite(x))return "
-    "sign+'Infinity';if(x===0)return sign+'0x0.0p0'; "
-    " const bias=single?127:1023;const e=$exponent(x,single?32:64);const "
-    "sub=e===-bias;const power=sub?1-bias:e;let "
-    "mantissa=Math.abs(x)/2**power-(sub?0:1);let digits='';do{mantissa*=16;const "
-    "digit=Math.floor(mantissa);digits+='0123456789abcdef'.charAt(digit);mantissa-="
-    "digit;}while(mantissa>0);return sign+(sub?'0x0.':'0x1.')+digits+'p'+power;} "
-    " if(single)return x!==x&&op==='floatToIntBits'?2143289344:d.getInt32(0); "
-    " return "
-    "$exactLong(x!==x&&op==='doubleToLongBits'?9221120237041090560n:d.getBigInt64(0)); "
-    "} "
-    "function $checkedInt(x:number):number{if(x< -2147483648||x>2147483647)throw new "
-    "Error('ArithmeticException: integer overflow');return x|0;} "
-    "function $roundEven(x:number):number{if(!Number.isFinite(x)||x===0)return x;const "
-    "lo=Math.floor(x),d=x-lo;const n=d<0.5||(d===0.5&&lo%2===0)?lo:lo+1;return "
-    "n===0&&x<0?-0:n;} "
-    "function $exponent(x:number,bits:number):number{const "
-    "max=bits===32?127:1023;if(!Number.isFinite(x))return "
-    "max+1;x=Math.abs(x);if(x<2**(1-max))return -max;let "
-    "e=Math.floor(Math.log2(x));if(2**e>x)e--;else if(2**(e+1)<=x)e++;return e;} "
-    "function $spacing(x:number,bits:number):number{if(!Number.isFinite(x))return "
-    "Math.abs(x);const e=$exponent(x,bits);return "
-    "2**(bits===32?Math.max(-126,e)-23:Math.max(-1022,e)-52);} "
-    "function $nextJava(x:number,y:number,bits:number):number{if(x!==x||y!==y)return "
-    "NaN;if(x===y)return y;const up=y>x;if(!Number.isFinite(x)){const "
-    "cap=bits===32?3.4028234663852886e38:1.7976931348623157e308;return "
-    "x<0?-cap:cap;}const mag=Math.abs(x),e=$exponent(x,bits);let "
-    "step=$spacing(x,bits);if(e>(bits===32?-126:-1022)&&mag===2**e&&up===(x<0))step/"
-    "=2;const n=up?x+step:x-step;return n===0&&x<0?-0:n;} "
-    "function $javaMath(op:string,bits:number,x:number,y:number=0,z:number=0):number{ "
-    "if(op==='abs')return bits===0?Math.abs(x)|0:Math.abs(x); "
-    "if(op==='max')return Math.max(x,y);if(op==='min')return Math.min(x,y); "
-    "if(op==='clamp'){if(y>z||y!==y||z!==z||(y===0&&z===0&&1/y>1/z))throw new "
-    "Error('IllegalArgumentException');return Math.min(z,Math.max(x,y));} "
-    "if(op==='absExact')return $checkedInt(Math.abs(x));if(op==='addExact')return "
-    "$checkedInt(x+y);if(op==='subtractExact')return "
-    "$checkedInt(x-y);if(op==='multiplyExact')return "
-    "$checkedInt(x*y);if(op==='negateExact')return "
-    "$checkedInt(-x);if(op==='incrementExact')return "
-    "$checkedInt(x+1);if(op==='decrementExact')return "
-    "$checkedInt(x-1);if(op==='toIntExact')return $checkedInt(x); "
-    "if(op==='divideExact'||op==='floorDiv'||op==='ceilDiv'||op==='floorMod'||op==='"
-    "ceilMod'||op==='ceilDivExact'||op==='floorDivExact'){ "
-    "if(y===0)throw new Error('ArithmeticException');const "
-    "q=op==='divideExact'?Math.trunc(x/y):op.startsWith('ceil')?Math.ceil(x/"
-    "y):Math.floor(x/y);if(op.endsWith('Exact'))return "
-    "$checkedInt(q);if(op.endsWith('Mod'))return (x-y*q)|0;return q|0;} "
-    "if(op==='copySign')return "
-    "y<0||(y===0&&1/y<0)?-Math.abs(x):Math.abs(x);if(op==='signum')return "
-    "x>0?1:x<0?-1:x; "
-    "if(op==='scalb'){if(x===0||!Number.isFinite(x))return x;if(y>2099)return "
-    "x<0?-Infinity:Infinity;if(y< -2099)return "
-    "x<0?-0:0;while(y>1023){x*=2**1023;y-=1023;}while(y< "
-    "-1022){x*=2**-512;y+=512;}return x*2**y;} "
-    "if(op==='getExponent')return $exponent(x,bits);if(op==='ulp')return "
-    "$spacing(x,bits); "
-    "if(op==='nextUp')return $nextJava(x,Infinity,bits);if(op==='nextDown')return "
-    "$nextJava(x,-Infinity,bits);if(op==='nextAfter')return $nextJava(x,y,bits); "
-    "if(op==='rint')return $roundEven(x);if(op==='round'){if(x!==x)return 0;const "
-    "lo=Math.floor(x),v=x-lo>=0.5?lo+1:lo;return "
-    "bits===32?$javaI32(v):Math.max(-9223372036854775808,Math.min(9223372036854775807,"
-    "v));} "
-    "if(op==='IEEEremainder'){if(!Number.isFinite(x)||y!==y||y===0)return "
-    "NaN;if(!Number.isFinite(y)||x===0)return x;const "
-    "d=Math.abs(y),r=Math.abs(x)%(2*d);const a=r%d;const "
-    "n=a>d-a||(a===d-a&&r>=d)?a-d:a;return x<0?-n:n;} "
-    "if(op==='toDegrees')return x*(180/Math.PI);if(op==='toRadians')return "
-    "x*(Math.PI/180); "
-    "if(op==='floor')return Math.floor(x); "
-    "if(op==='ceil')return Math.ceil(x); "
-    "if(op==='sqrt')return Math.sqrt(x); "
-    "if(op==='cbrt')return Math.cbrt(x); "
-    "if(op==='sin')return Math.sin(x); "
-    "if(op==='cos')return Math.cos(x); "
-    "if(op==='tan')return Math.tan(x); "
-    "if(op==='acos')return Math.acos(x); "
-    "if(op==='asin')return Math.asin(x); "
-    "if(op==='atan')return Math.atan(x); "
-    "if(op==='atan2')return Math.atan2(x,y); "
-    "if(op==='hypot')return Math.hypot(x,y); "
-    "if(op==='sinh')return Math.sinh(x); "
-    "if(op==='cosh')return Math.cosh(x); "
-    "if(op==='tanh')return Math.tanh(x); "
-    "if(op==='pow')return Math.pow(x,y); "
-    "if(op==='exp')return Math.exp(x); "
-    "if(op==='expm1')return Math.expm1(x); "
-    "if(op==='log')return Math.log(x); "
-    "if(op==='log10')return Math.log10(x); "
-    "if(op==='log1p')return Math.log1p(x); "
-    "throw new Error('Unknown Java math operation');} ";
+    "const $both=new DataView(new ArrayBuffer(8)); "
+    "function $bitsDouble(x:any):number{ "
+    " $both.setBigInt64(0,BigInt($longFrom(x)));return $both.getFloat64(0);} "
+    "function $doubleBits(x:number,raw:boolean):any{ "
+    " $both.setFloat64(0,x);return $exactLong(x!==x&&!raw?9221120237041090560n:"
+    "$both.getBigInt64(0));} ";

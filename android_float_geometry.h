@@ -5,7 +5,7 @@ static const char graphics_float_support[] =
     "if(!Number.isFinite(x)||x===0)return $builderDecimal(x);"
     "for(let n=2;n<=9;n++){const v=Number(x.toPrecision(n));"
     "if($javaF32(v)===x)return $builderDecimal(v);}return $builderDecimal(x);}"
-    "function $coordBits(x:number):number{return $javaBits('floatToIntBits',true,x);}"
+    "function $coordBits(x:number):number{return $floatBits(x);}"
     "function $coordHash(x:number):number{return x===0?0:$coordBits(x);}";
 
 static const char graphics_point_f_support[] =
